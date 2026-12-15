@@ -1,0 +1,7 @@
+.env
+bin/
+/changetwin
+*.out
+*.log
+tmp/
+.DS_Store

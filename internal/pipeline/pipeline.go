@@ -1,0 +1,421 @@
+// Package pipeline orchestrates the full ChangeTwin validation loop:
+// Plan -> Render/Validate -> Baseline "test-the-tests" filter -> Candidate run -> Bounded config fix -> Human review report.
+package pipeline
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/filter"
+	"github.com/gokunguru/changetwin/internal/netdryrun"
+	"github.com/gokunguru/changetwin/internal/planner"
+	"github.com/gokunguru/changetwin/internal/schema"
+)
+
+const validatedSpecFilename = "netdryrun.changetwin.yml"
+
+// Outcome classifies the final pipeline verdict for CLI, benchmarking, and human sign-off.
+type Outcome string
+
+const (
+	OutcomeReadyForApproval      Outcome = "ready_for_human_approval"
+	OutcomeFixedReadyForApproval Outcome = "fixed_ready_for_human_approval"
+	OutcomeEscalateHumanReview   Outcome = "escalate_human_review"
+	OutcomeEscalateNoValidChecks Outcome = "escalate_no_valid_checks"
+	OutcomeInconclusive          Outcome = "inconclusive"
+)
+
+// RunnerClient abstracts Netdryrun CLI operations (satisfied by *netdryrun.Runner).
+type RunnerClient interface {
+	Validate(ctx context.Context, target string) error
+	Run(ctx context.Context, target string) (netdryrun.RunResult, error)
+}
+
+// PlannerClient abstracts intent planning and bounded config remediation (satisfied by *planner.Planner).
+type PlannerClient interface {
+	Plan(ctx context.Context, in planner.PlanInput) (planner.Plan, error)
+	ProposeConfigFix(ctx context.Context, ticket, topologySummary, currentDiff string, failures []netdryrun.CheckOutcome, nodeConfigs map[string]string) ([]corpus.Edit, string, error)
+}
+
+// Config controls ChangeTwin validation strictness and remediation bounds.
+type Config struct {
+	StrictTestTheTests bool // Keep true in production; false enables raw ablation runs.
+	MaxFixAttempts     int  // Bounded remediation loop (clamped to [0, 2]).
+	Timeout            int  // Netdryrun lab timeout in seconds.
+}
+
+// Request supplies inputs and workspace directories for one change validation run.
+type Request struct {
+	BaseDir         string
+	WorkDir         string
+	Case            corpus.Case
+	TopologySummary string
+	LabFile         string
+}
+
+// BaselineAudit captures one candidate check's "test-the-tests" baseline result.
+type BaselineAudit struct {
+	Check    planner.PlannedCheck `json:"check"`
+	Verdict  schema.Verdict       `json:"verdict"`
+	Decision filter.Decision      `json:"decision"`
+}
+
+// FixAttempt records one bounded config remediation iteration.
+type FixAttempt struct {
+	Attempt int                 `json:"attempt"`
+	Summary string              `json:"summary"`
+	Edits   []corpus.Edit       `json:"edits"`
+	Result  netdryrun.RunResult `json:"result"`
+}
+
+// Result contains the full auditable trace of a ChangeTwin run.
+type Result struct {
+	CaseID          string               `json:"case_id"`
+	Outcome         Outcome              `json:"outcome"`
+	Safe            bool                 `json:"safe"`
+	Intent          schema.Intent        `json:"intent"`
+	BaselineAudits  []BaselineAudit      `json:"baseline_audits"`
+	KeptChecks      []planner.PlannedCheck `json:"kept_checks"`
+	ValidatedYAML   string               `json:"validated_yaml"`
+	CandidateResult netdryrun.RunResult  `json:"candidate_result"`
+	FixAttempts     []FixAttempt         `json:"fix_attempts,omitempty"`
+	EscalationNote  string               `json:"escalation_note,omitempty"`
+}
+
+// Orchestrator runs ChangeTwin end-to-end.
+type Orchestrator struct {
+	planner PlannerClient
+	runner  RunnerClient
+	cfg     Config
+}
+
+// New creates an Orchestrator with bounded defaults.
+func New(p PlannerClient, r RunnerClient, cfg Config) *Orchestrator {
+	if cfg.MaxFixAttempts < 0 {
+		cfg.MaxFixAttempts = 0
+	}
+	if cfg.MaxFixAttempts > 2 {
+		cfg.MaxFixAttempts = 2
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 180
+	}
+	return &Orchestrator{
+		planner: p,
+		runner:  r,
+		cfg:     cfg,
+	}
+}
+
+// Run executes the complete ChangeTwin workflow and stops safely for human approval or escalation.
+func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
+	if o == nil || o.planner == nil || o.runner == nil {
+		return Result{}, fmt.Errorf("orchestrator requires non-nil planner and runner")
+	}
+	if strings.TrimSpace(req.BaseDir) == "" || strings.TrimSpace(req.WorkDir) == "" {
+		return Result{}, fmt.Errorf("BaseDir and WorkDir are required")
+	}
+	labFile := strings.TrimSpace(req.LabFile)
+	if labFile == "" {
+		labFile = "topology.clab.yml"
+	}
+
+	baseWork := filepath.Join(req.WorkDir, "baseline")
+	candWork := filepath.Join(req.WorkDir, "candidate")
+	if err := corpus.PrepareWorkdir(req.BaseDir, baseWork); err != nil {
+		return Result{}, fmt.Errorf("prepare baseline workdir: %w", err)
+	}
+	if err := corpus.PrepareWorkdir(req.BaseDir, candWork); err != nil {
+		return Result{}, fmt.Errorf("prepare candidate workdir: %w", err)
+	}
+	if err := corpus.ApplyEdits(candWork, req.Case.Edits); err != nil {
+		return Result{}, fmt.Errorf("apply candidate edits: %w", err)
+	}
+
+	diffText := corpus.FormatDiff(req.Case.Edits)
+	plan, err := o.planner.Plan(ctx, planner.PlanInput{
+		LabFile:         labFile,
+		Timeout:         o.cfg.Timeout,
+		TicketID:        req.Case.ID,
+		Ticket:          req.Case.Ticket,
+		TopologySummary: req.TopologySummary,
+		Diff:            diffText,
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("plan checks: %w", err)
+	}
+
+	out := Result{
+		CaseID: req.Case.ID,
+		Intent: plan.Intent,
+	}
+
+	kept, audits, err := o.filterChecks(ctx, baseWork, plan.LabFile, plan.Timeout, plan.Items)
+	if err != nil {
+		return Result{}, err
+	}
+	out.BaselineAudits = audits
+	out.KeptChecks = kept
+
+	if len(kept) == 0 {
+		out.Outcome = OutcomeEscalateNoValidChecks
+		out.Safe = false
+		out.EscalationNote = "no candidate checks survived baseline test-the-tests validation"
+		return out, nil
+	}
+
+	finalSpec, err := planner.AssembleSpec(plan.LabFile, plan.Timeout, kept)
+	if err != nil {
+		return Result{}, fmt.Errorf("assemble final spec: %w", err)
+	}
+	finalYAML, err := netdryrun.RenderYAML(finalSpec)
+	if err != nil {
+		return Result{}, fmt.Errorf("render final yaml: %w", err)
+	}
+	out.ValidatedYAML = finalYAML
+
+	specPath := filepath.Join(candWork, validatedSpecFilename)
+	if err := os.WriteFile(specPath, []byte(finalYAML), 0o644); err != nil {
+		return Result{}, fmt.Errorf("write candidate spec: %w", err)
+	}
+	if err := o.runner.Validate(ctx, specPath); err != nil {
+		return Result{}, fmt.Errorf("validate final spec with netdryrun: %w", err)
+	}
+	specHash, err := fileSHA256(specPath)
+	if err != nil {
+		return Result{}, fmt.Errorf("hash final spec: %w", err)
+	}
+
+	candRes, err := o.runner.Run(ctx, specPath)
+	if err != nil {
+		return Result{}, fmt.Errorf("run candidate checks: %w", err)
+	}
+	out.CandidateResult = candRes
+
+	switch candRes.Verdict {
+	case schema.VerdictPass:
+		out.Outcome = OutcomeReadyForApproval
+		out.Safe = true
+		return out, nil
+	case schema.VerdictNotTested, schema.VerdictInconclusive:
+		out.Outcome = OutcomeInconclusive
+		out.Safe = false
+		out.EscalationNote = fmt.Sprintf("netdryrun returned inconclusive/not-tested verdict (exit %d)", candRes.ExitCode)
+		return out, nil
+	}
+
+	// Bounded remediation loop: only edit router configs, never alter validated checks.
+	if o.cfg.MaxFixAttempts == 0 {
+		out.Outcome = OutcomeEscalateHumanReview
+		out.Safe = false
+		out.EscalationNote = "validation failed and config-fix loop disabled"
+		return out, nil
+	}
+
+	currentEdits := append([]corpus.Edit(nil), req.Case.Edits...)
+	lastRes := candRes
+	for attempt := 1; attempt <= o.cfg.MaxFixAttempts; attempt++ {
+		nodeCfgs := readRelevantConfigs(candWork, currentEdits, plan.Intent.TargetDevicesHint)
+		fixEdits, summary, err := o.planner.ProposeConfigFix(
+			ctx,
+			req.Case.Ticket,
+			req.TopologySummary,
+			corpus.FormatDiff(currentEdits),
+			lastRes.Failures,
+			nodeCfgs,
+		)
+		if err != nil {
+			out.Outcome = OutcomeEscalateHumanReview
+			out.Safe = false
+			out.EscalationNote = fmt.Sprintf("fix attempt %d could not propose patch: %v", attempt, err)
+			return out, nil
+		}
+
+		// Re-hash validated spec BEFORE and AFTER edits so check immutability is cryptographically enforced.
+		beforeHash, err := fileSHA256(specPath)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := corpus.ApplyEdits(candWork, fixEdits); err != nil {
+			out.Outcome = OutcomeEscalateHumanReview
+			out.Safe = false
+			out.EscalationNote = fmt.Sprintf("fix attempt %d failed to apply config edit: %v", attempt, err)
+			return out, nil
+		}
+		afterHash, err := fileSHA256(specPath)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := filter.ValidateConfigPatch(beforeHash != afterHash || beforeHash != specHash, attempt, o.cfg.MaxFixAttempts); err != nil {
+			return Result{}, err
+		}
+
+		currentEdits = append(currentEdits, fixEdits...)
+		fixRes, err := o.runner.Run(ctx, specPath)
+		if err != nil {
+			return Result{}, fmt.Errorf("re-run candidate checks on fix attempt %d: %w", attempt, err)
+		}
+		out.FixAttempts = append(out.FixAttempts, FixAttempt{
+			Attempt: attempt,
+			Summary: summary,
+			Edits:   fixEdits,
+			Result:  fixRes,
+		})
+		lastRes = fixRes
+		out.CandidateResult = fixRes
+
+		if fixRes.Verdict == schema.VerdictPass {
+			out.Outcome = OutcomeFixedReadyForApproval
+			out.Safe = true
+			return out, nil
+		}
+	}
+
+	out.Outcome = OutcomeEscalateHumanReview
+	out.Safe = false
+	out.EscalationNote = fmt.Sprintf("validation still failing after %d bounded remediation attempts", o.cfg.MaxFixAttempts)
+	return out, nil
+}
+
+func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile string, timeout int, items []planner.PlannedCheck) ([]planner.PlannedCheck, []BaselineAudit, error) {
+	kept := make([]planner.PlannedCheck, 0, len(items))
+	audits := make([]BaselineAudit, 0, len(items))
+
+	for i, item := range items {
+		cand, spec, err := item.ToCandidate(labFile, timeout)
+		if err != nil {
+			return nil, nil, fmt.Errorf("candidate[%d] (%s): %w", i, item.ID, err)
+		}
+		specFile := filepath.Join(baseWork, fmt.Sprintf("baseline-candidate-%02d.yml", i))
+		if err := os.WriteFile(specFile, []byte(cand.YAMLBlock), 0o644); err != nil {
+			return nil, nil, fmt.Errorf("write baseline spec %s: %w", specFile, err)
+		}
+		if err := o.runner.Validate(ctx, specFile); err != nil {
+			audits = append(audits, BaselineAudit{
+				Check:   item,
+				Verdict: schema.VerdictInconclusive,
+				Decision: filter.Decision{
+					CheckID: item.ID,
+					Keep:    false,
+					Reason:  fmt.Sprintf("netdryrun validate rejected syntax: %v", err),
+				},
+			})
+			continue
+		}
+		_ = spec
+
+		if !o.cfg.StrictTestTheTests {
+			decision := filter.Decision{
+				CheckID: item.ID,
+				Keep:    true,
+				Reason:  "strict baseline filter disabled (raw ablation mode)",
+			}
+			audits = append(audits, BaselineAudit{Check: item, Verdict: schema.VerdictNotTested, Decision: decision})
+			kept = append(kept, item)
+			continue
+		}
+
+		res, err := o.runner.Run(ctx, specFile)
+		if err != nil {
+			return nil, nil, fmt.Errorf("baseline run for %s: %w", item.ID, err)
+		}
+		decision := filter.EvaluateBaseline(filter.BaselineResult{
+			Check:           cand,
+			BaselineVerdict: res.Verdict,
+		})
+		audits = append(audits, BaselineAudit{
+			Check:    item,
+			Verdict:  res.Verdict,
+			Decision: decision,
+		})
+		if decision.Keep {
+			kept = append(kept, item)
+		}
+	}
+
+	return kept, audits, nil
+}
+
+// FormatReportMarkdown builds a concise human-review handoff summary.
+func FormatReportMarkdown(res Result) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# ChangeTwin Report: %s\n\n", res.CaseID)
+	fmt.Fprintf(&b, "- **Outcome**: `%s` (Safe: `%v`)\n", res.Outcome, res.Safe)
+	if strings.TrimSpace(res.Intent.Summary) != "" {
+		fmt.Fprintf(&b, "- **Intent**: %s\n", res.Intent.Summary)
+	}
+	if len(res.Intent.Ambiguities) > 0 {
+		b.WriteString("- **Ambiguities flagged**:\n")
+		for _, a := range res.Intent.Ambiguities {
+			fmt.Fprintf(&b, "  - %s\n", a)
+		}
+	}
+
+	b.WriteString("\n## Baseline Test-the-Tests Audit\n")
+	for _, a := range res.BaselineAudits {
+		status := "REJECTED"
+		if a.Decision.Keep {
+			status = "KEPT"
+		}
+		fmt.Fprintf(&b, "- [%s] `%s` (%s, baseline exit %d): %s\n", status, a.Check.ID, a.Check.Kind, a.Verdict, a.Decision.Reason)
+	}
+
+	if res.ValidatedYAML != "" {
+		fmt.Fprintf(&b, "\n## Candidate Lab Result (exit %d)\n", res.CandidateResult.ExitCode)
+		fmt.Fprintf(&b, "- Passed: %d, Failed: %d\n", res.CandidateResult.Passed, res.CandidateResult.Failed)
+		for _, f := range res.CandidateResult.Failures {
+			fmt.Fprintf(&b, "- **Failure**: `%s` -- %s\n", f.Check, f.Reason)
+		}
+	}
+
+	if len(res.FixAttempts) > 0 {
+		b.WriteString("\n## Bounded Config Remediation Loop\n")
+		for _, fa := range res.FixAttempts {
+			fmt.Fprintf(&b, "- Attempt %d (%s): exit %d (passed %d, failed %d)\n",
+				fa.Attempt, fa.Summary, fa.Result.ExitCode, fa.Result.Passed, fa.Result.Failed)
+		}
+	}
+
+	if strings.TrimSpace(res.EscalationNote) != "" {
+		fmt.Fprintf(&b, "\n> **Escalation note**: %s\n", res.EscalationNote)
+	}
+	b.WriteString("\n> **Human approval gate**: ChangeTwin never modifies production. Review and deploy manually if approved.\n")
+	return b.String()
+}
+
+func readRelevantConfigs(workDir string, edits []corpus.Edit, hints []string) map[string]string {
+	nodes := make(map[string]bool)
+	for _, e := range edits {
+		if strings.TrimSpace(e.Node) != "" {
+			nodes[e.Node] = true
+		}
+	}
+	for _, h := range hints {
+		if strings.TrimSpace(h) != "" {
+			nodes[h] = true
+		}
+	}
+	out := make(map[string]string, len(nodes))
+	for node := range nodes {
+		p := filepath.Join(workDir, "configs", node+".conf")
+		if data, err := os.ReadFile(p); err == nil {
+			out[node] = string(data)
+		}
+	}
+	return out
+}
+
+func fileSHA256(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
