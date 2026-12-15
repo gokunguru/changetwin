@@ -17,6 +17,7 @@ type CheckSpec struct {
 	AFI      string   `json:"afi,omitempty"`
 	Min      *int     `json:"min,omitempty"`
 	Max      *int     `json:"max,omitempty"`
+	Hold     int      `json:"hold,omitempty"`
 	Only     []string `json:"only,omitempty"`
 	Prefix   string   `json:"prefix,omitempty"`
 	Protocol string   `json:"protocol,omitempty"`

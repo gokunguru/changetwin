@@ -86,6 +86,9 @@ func ValidateCheck(chk schema.CheckSpec, where string) error {
 	if strings.TrimSpace(chk.Node) == "" {
 		return fmt.Errorf("%s: node is required", where)
 	}
+	if chk.Hold < 0 {
+		return fmt.Errorf("%s: hold must be >= 0", where)
+	}
 	switch chk.Type {
 	case "bgp_session", "bgp_prefixes":
 		if strings.TrimSpace(chk.Neighbor) == "" {
@@ -193,6 +196,9 @@ func writeCheckYAML(b *strings.Builder, chk schema.CheckSpec, indent string) {
 	}
 	if chk.Max != nil {
 		b.WriteString(fmt.Sprintf("%smax: %d\n", sub, *chk.Max))
+	}
+	if chk.Hold > 0 {
+		b.WriteString(fmt.Sprintf("%shold: %d\n", sub, chk.Hold))
 	}
 	if len(chk.Only) > 0 {
 		b.WriteString(fmt.Sprintf("%sonly:\n", sub))

@@ -39,14 +39,16 @@
               "name": "up1 receives at most 51 prefixes under ce1 flood",
               "node": "up1",
               "neighbor": "10.0.2.1",
-              "max": 51
+              "max": 51,
+              "hold": 20
             },
             {
               "type": "bgp_prefixes",
               "name": "peer1 receives at most 51 prefixes under ce1 flood",
               "node": "peer1",
               "neighbor": "10.0.4.1",
-              "max": 51
+              "max": 51,
+              "hold": 20
             }
           ]
         }

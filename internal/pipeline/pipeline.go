@@ -208,8 +208,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 
 	switch candRes.Verdict {
 	case schema.VerdictPass:
-		out.Outcome = OutcomeReadyForApproval
-		out.Safe = true
+		approveOutcome(&out, audits, false)
 		return out, nil
 	case schema.VerdictNotTested, schema.VerdictInconclusive:
 		out.Outcome = OutcomeInconclusive
@@ -279,8 +278,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		out.CandidateResult = fixRes
 
 		if fixRes.Verdict == schema.VerdictPass {
-			out.Outcome = OutcomeFixedReadyForApproval
-			out.Safe = true
+			approveOutcome(&out, audits, true)
 			return out, nil
 		}
 	}
@@ -529,6 +527,34 @@ func outcomeStatusToVerdict(status string) schema.Verdict {
 	default:
 		return schema.VerdictInconclusive
 	}
+}
+
+// inconclusiveBaselineProtections returns IDs of protection checks rejected specifically because
+// Netdryrun returned inconclusive (exit 3) on the pre-change baseline (e.g. a prefix-limit teardown).
+func inconclusiveBaselineProtections(audits []BaselineAudit) []string {
+	var ids []string
+	for _, a := range audits {
+		if a.Check.Kind == schema.KindProtection && !a.Decision.Keep && a.Verdict == schema.VerdictInconclusive {
+			ids = append(ids, a.Check.ID)
+		}
+	}
+	return ids
+}
+
+// approveOutcome avoids stamping Safe=true when a baseline protection guard returned inconclusive (exit 3).
+func approveOutcome(out *Result, audits []BaselineAudit, fixed bool) {
+	if ids := inconclusiveBaselineProtections(audits); len(ids) > 0 {
+		out.Outcome = OutcomeInconclusive
+		out.Safe = false
+		out.EscalationNote = fmt.Sprintf("baseline protection check(s) %s returned inconclusive (exit 3); remaining checks passed but change cannot be safely approved", strings.Join(ids, ", "))
+		return
+	}
+	if fixed {
+		out.Outcome = OutcomeFixedReadyForApproval
+	} else {
+		out.Outcome = OutcomeReadyForApproval
+	}
+	out.Safe = true
 }
 
 // FormatReportMarkdown builds a concise human-review handoff summary.

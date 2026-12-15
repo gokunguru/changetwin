@@ -67,6 +67,7 @@ func TestRenderYAML_AndValidateSpec(t *testing.T) {
 						Node:     "pe1",
 						Neighbor: "10.0.1.2",
 						Max:      intPtr(100),
+						Hold:     20,
 					},
 				},
 			},
@@ -101,6 +102,7 @@ func TestRenderYAML_AndValidateSpec(t *testing.T) {
 		"type: bgp_prefixes",
 		"- 10.100.0.0/24",
 		"present: false",
+		"hold: 20",
 		`inject_routes: {node: ce1, count: 200, from: 10.100.16.0/24}`,
 		`inject_routes: {node: peer1, prefixes: [10.100.0.0/25, 8.8.8.0/24], as_path: [65400]}`,
 	}
@@ -122,6 +124,10 @@ func TestValidateSpec_RejectsInvalidSpecs(t *testing.T) {
 		{
 			Lab:    "topology.clab.yml",
 			Checks: []schema.CheckSpec{{Type: "ping", Node: "r1", Source: "10.0.0.1"}}, // missing target
+		},
+		{
+			Lab:    "topology.clab.yml",
+			Checks: []schema.CheckSpec{{Type: "bgp_session", Node: "r1", Neighbor: "10.0.0.1", Hold: -1}}, // negative hold
 		},
 		{
 			Lab: "topology.clab.yml",

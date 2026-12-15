@@ -360,3 +360,62 @@ func TestOrchestrator_BatchedBaselineRunsOnce(t *testing.T) {
 		t.Fatalf("expected 2 kept checks and approval, got outcome=%s kept=%d", res.Outcome, len(res.KeptChecks))
 	}
 }
+
+func TestOrchestrator_BlocksApprovalWhenProtectionBaselineInconclusive(t *testing.T) {
+	base := setupFakeBaseDir(t)
+	max51 := 51
+
+	pl := &stubPlanner{
+		plan: planner.Plan{
+			LabFile: "topology.clab.yml",
+			Timeout: 180,
+			Items: []planner.PlannedCheck{
+				{
+					ID:   "pe1-ce1-session",
+					Kind: schema.KindProtection,
+					Check: &schema.CheckSpec{
+						Type: "bgp_session", Name: "pe1-ce1", Node: "pe1", Neighbor: "10.0.1.2",
+					},
+				},
+				{
+					ID:   "customer-prefix-flood-guard",
+					Kind: schema.KindProtection,
+					Scenario: &schema.ScenarioSpec{
+						Name:         "ce1 flood",
+						InjectRoutes: &schema.InjectRoutesSpec{Node: "ce1", Count: 200, From: "10.100.16.0/24"},
+						Checks: []schema.CheckSpec{{
+							Type: "bgp_prefixes", Name: "up1 max 51", Node: "up1", Neighbor: "10.0.2.1", Max: &max51, Hold: 20,
+						}},
+					},
+				},
+			},
+		},
+	}
+
+	rn := &stubRunner{
+		runFn: func(target, _ string) netdryrun.RunResult {
+			// Baseline flood scenario fails session teardown -> exit 3 (VerdictInconclusive).
+			if strings.HasSuffix(target, "baseline-candidate-01.yml") {
+				return netdryrun.RunResult{Verdict: schema.VerdictInconclusive, ExitCode: 3}
+			}
+			// Steady baseline and kept steady candidate check both pass.
+			return netdryrun.RunResult{Verdict: schema.VerdictPass, ExitCode: 0, Passed: 1}
+		},
+	}
+
+	orch := New(pl, rn, Config{StrictTestTheTests: true, BatchBaseline: true, MaxFixAttempts: 1})
+	res, err := orch.Run(context.Background(), Request{
+		BaseDir: base,
+		WorkDir: filepath.Join(t.TempDir(), "work-inconclusive"),
+		Case:    corpus.Case{ID: "05-customer-max-prefix-removed", Ticket: "Remove max-prefix"},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if res.Outcome != OutcomeInconclusive || res.Safe {
+		t.Fatalf("expected OutcomeInconclusive with Safe=false, got outcome=%s safe=%v", res.Outcome, res.Safe)
+	}
+	if !strings.Contains(res.EscalationNote, "customer-prefix-flood-guard") {
+		t.Fatalf("expected escalation note to name inconclusive check, got %q", res.EscalationNote)
+	}
+}

@@ -100,6 +100,7 @@ Rules for Netdryrun v0.4.3 schema:
    - route: {"type":"route","name":"...","node":"...","prefix":"cidr","protocol":"bgp","present":true|false,"active":true|false,"next_hop":"..."}
    - ping: {"type":"ping","name":"...","node":"...","source":"IP","target":"IP"}
    - bgp_route: {"type":"bgp_route","name":"...","node":"...","prefix":"cidr","afi":"ipv4-unicast","as_path":"...","next_hop":"..."}
+   Optional on any check: "hold": 20 (seconds check must hold steady; recommended in scenarios).
 2. Fault-injection scenarios use "scenario": {"name":"...","link_down":{"node":"...","interface":"..."},"checks":[...]}
    OR "inject_routes": {"node":"...","count":N,"from":"cidr","prefixes":["cidr"],"as_path":[65400]}.
    When testing missing import filters or max-prefix safeguards via inject_routes, assert unauthorized prefixes stay absent ("route" with "present":false).
