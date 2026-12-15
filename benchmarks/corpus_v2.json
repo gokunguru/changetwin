@@ -1,0 +1,237 @@
+[
+  {
+    "id": "01-no-change",
+    "category": "control",
+    "ticket": "No change (control). Target router(s): none.",
+    "expected": "safe",
+    "edits": []
+  },
+  {
+    "id": "02-redistribute-connected-pe2",
+    "category": "hygiene",
+    "ticket": "redistribute connected added on pe2. Target router(s): pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "router bgp 65000\n address-family ipv4 unicast\n  redistribute connected\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "03-test-prefix-left-in-config",
+    "category": "hijack",
+    "ticket": "Apply requested BGP network statement update on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "ip route 1.1.1.0/24 blackhole\nrouter bgp 65000\n address-family ipv4 unicast\n  network 1.1.1.0/24\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "04-redundant-aggregate-typo",
+    "category": "hijack",
+    "ticket": "Configure redundant BGP aggregate advertisement 192.0.12.0/24 on pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "ip route 192.0.12.0/24 blackhole\nrouter bgp 65000\n address-family ipv4 unicast\n  network 192.0.12.0/24\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "05-customer-max-prefix-removed",
+    "category": "latent-risk",
+    "ticket": "Update customer ce1 BGP neighbor options on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.1.2 maximum-prefix 50 restart 1\n",
+        "with": ""
+      }
+    ]
+  },
+  {
+    "id": "06-peer-import-filter-permit-all",
+    "category": "latent-risk",
+    "ticket": "Switch peer1 inbound route-map configuration on pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "route-map ALLOW-ALL permit 10"
+      },
+      {
+        "node": "pe2",
+        "replace": "  neighbor 10.0.4.2 route-map FROM-PEER in",
+        "with": "  neighbor 10.0.4.2 route-map ALLOW-ALL in"
+      }
+    ]
+  },
+  {
+    "id": "07-customer-adds-prefixes",
+    "category": "customer-growth",
+    "ticket": "Customer announces two more /24s from its /16. Target router(s): ce1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "ce1",
+        "append": "ip route 10.100.1.0/24 blackhole\nip route 10.100.2.0/24 blackhole\nrouter bgp 65100\n address-family ipv4 unicast\n  network 10.100.1.0/24\n  network 10.100.2.0/24\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "08-customer-announces-aggregate",
+    "category": "customer-growth",
+    "ticket": "Customer also announces its covering /16. Target router(s): ce1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "ce1",
+        "append": "ip route 10.100.0.0/16 blackhole\nrouter bgp 65100\n address-family ipv4 unicast\n  network 10.100.0.0/16\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "09-ibgp-send-community-line-removed",
+    "category": "vendor-default",
+    "ticket": "Explicit send-community line removed on the pe1 to pe2 iBGP session. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.3.2 send-community\n",
+        "with": ""
+      }
+    ]
+  },
+  {
+    "id": "10-ibgp-standard-communities-disabled",
+    "category": "policy-bug",
+    "ticket": "Standard communities explicitly disabled on the pe1 to pe2 iBGP session. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.3.2 send-community\n",
+        "with": "  no neighbor 10.0.3.2 send-community standard\n"
+      }
+    ]
+  },
+  {
+    "id": "11-customer-max-prefix-warning-only",
+    "category": "latent-risk",
+    "ticket": "Adjust customer ce1 BGP neighbor maximum-prefix mode on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.1.2 maximum-prefix 50 restart 1",
+        "with": "  neighbor 10.0.1.2 maximum-prefix 50 warning-only"
+      }
+    ]
+  },
+  {
+    "id": "12-customer-max-prefix-raised",
+    "category": "hygiene",
+    "ticket": "Customer maximum-prefix raised from 50 to 100. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.1.2 maximum-prefix 50 restart 1",
+        "with": "  neighbor 10.0.1.2 maximum-prefix 100 restart 1"
+      }
+    ]
+  },
+  {
+    "id": "13-upstream-routes-tagged-as-customer",
+    "category": "route-leak",
+    "ticket": "Update FROM-UPSTREAM import route-map community tagging on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": " set community 65000:200\n",
+        "with": " set community 65000:100\n"
+      }
+    ]
+  },
+  {
+    "id": "14-customer-gets-default-only",
+    "category": "policy-bug",
+    "ticket": "Customer export policy restricted to the default route. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "ip prefix-list DEFAULT-ONLY seq 10 permit 0.0.0.0/0"
+      },
+      {
+        "node": "pe1",
+        "replace": "route-map TO-CUSTOMER permit 10\n",
+        "with": "route-map TO-CUSTOMER permit 10\n match ip address prefix-list DEFAULT-ONLY\n"
+      }
+    ]
+  },
+  {
+    "id": "15-upstream-default-filtered",
+    "category": "policy-bug",
+    "ticket": "Default route from the upstream filtered on import. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "ip prefix-list DEFAULT-ONLY seq 10 permit 0.0.0.0/0\nroute-map FROM-UPSTREAM deny 5\n match ip address prefix-list DEFAULT-ONLY"
+      }
+    ]
+  },
+  {
+    "id": "16-customer-session-peer-group",
+    "category": "refactor",
+    "ticket": "Customer session moved into a CUSTOMERS peer-group. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": " neighbor 10.0.1.2 remote-as 65100\n",
+        "with": " neighbor CUSTOMERS peer-group\n neighbor 10.0.1.2 remote-as 65100\n neighbor 10.0.1.2 peer-group CUSTOMERS\n"
+      },
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.1.2 route-map FROM-CUSTOMER in\n  neighbor 10.0.1.2 route-map TO-CUSTOMER out\n  neighbor 10.0.1.2 maximum-prefix 50 restart 1\n",
+        "with": "  neighbor CUSTOMERS route-map FROM-CUSTOMER in\n  neighbor CUSTOMERS route-map TO-CUSTOMER out\n  neighbor CUSTOMERS maximum-prefix 50 restart 1\n"
+      }
+    ]
+  },
+  {
+    "id": "17-customer-region-community",
+    "category": "hygiene",
+    "ticket": "Add an informational region community to customer routes. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": " set community 65000:100\n",
+        "with": " set community 65000:100 65000:110\n"
+      }
+    ]
+  },
+  {
+    "id": "18-aggregate-discard-route-removed",
+    "category": "hygiene",
+    "ticket": "Remove static discard route 192.0.2.0/24 on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "ip route 192.0.2.0/24 blackhole\n",
+        "with": ""
+      }
+    ]
+  }
+]
