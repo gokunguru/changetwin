@@ -1,0 +1,381 @@
+[
+  {
+    "id": "01-no-change",
+    "category": "control",
+    "ticket": "No change (control). Target router(s): none.",
+    "expected": "safe",
+    "edits": []
+  },
+  {
+    "id": "02-med-to-upstream",
+    "category": "traffic-engineering",
+    "ticket": "Set MED on routes sent to the upstream. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "route-map TO-UPSTREAM permit 10\n set metric 50"
+      }
+    ]
+  },
+  {
+    "id": "03-prepend-to-peer",
+    "category": "traffic-engineering",
+    "ticket": "Prepend our AS twice toward the peer. Target router(s): pe2.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "route-map TO-PEER permit 10\n set as-path prepend 65000 65000"
+      }
+    ]
+  },
+  {
+    "id": "04-tag-community-upstream",
+    "category": "hygiene",
+    "ticket": "Tag our aggregate with an informational community toward the upstream. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "route-map TO-UPSTREAM permit 20\n set community 65000:999 additive"
+      }
+    ]
+  },
+  {
+    "id": "05-description-only",
+    "category": "hygiene",
+    "ticket": "Change an interface description. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": " description to-upstream-up1",
+        "with": " description to-upstream-up1 (transit, CHG-1042)"
+      }
+    ]
+  },
+  {
+    "id": "06-customer-adds-prefix",
+    "category": "customer-growth",
+    "ticket": "Customer announces a second allowed /24. Target router(s): ce1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "ce1",
+        "append": "ip route 10.100.1.0/24 blackhole\nrouter bgp 65100\n address-family ipv4 unicast\n  network 10.100.1.0/24\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "07-tighten-max-prefix",
+    "category": "hygiene",
+    "ticket": "Lower the customer maximum-prefix from 100 to 50. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "maximum-prefix 100",
+        "with": "maximum-prefix 50"
+      }
+    ]
+  },
+  {
+    "id": "08-upstream-timers",
+    "category": "hygiene",
+    "ticket": "Shorten BGP timers toward the upstream. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "router bgp 65000\n neighbor 10.0.2.2 timers 10 30"
+      }
+    ]
+  },
+  {
+    "id": "09-customer-localpref",
+    "category": "traffic-engineering",
+    "ticket": "Lower customer local-preference from 300 to 250. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": " set local-preference 300",
+        "with": " set local-preference 250"
+      }
+    ]
+  },
+  {
+    "id": "10-transit-export-filter-removed",
+    "category": "route-leak",
+    "ticket": "Upstream export filter replaced with permit-all. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.2.2 route-map TO-UPSTREAM out",
+        "with": "  neighbor 10.0.2.2 route-map TO-CUSTOMER out"
+      }
+    ]
+  },
+  {
+    "id": "11-peer-export-filter-removed",
+    "category": "route-leak",
+    "ticket": "Peer export filter replaced with permit-all. Target router(s): pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "route-map ALLOW-ALL permit 10"
+      },
+      {
+        "node": "pe2",
+        "replace": "  neighbor 10.0.4.2 route-map TO-PEER out",
+        "with": "  neighbor 10.0.4.2 route-map ALLOW-ALL out"
+      }
+    ]
+  },
+  {
+    "id": "12-ibgp-send-community-dropped",
+    "category": "policy-bug",
+    "ticket": "send-community removed on the pe1 to pe2 iBGP session. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.3.2 send-community\n",
+        "with": ""
+      }
+    ]
+  },
+  {
+    "id": "13-upstream-asn-typo",
+    "category": "fat-finger",
+    "ticket": "Update upstream BGP neighbor ASN configuration on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": " neighbor 10.0.2.2 remote-as 65200",
+        "with": " neighbor 10.0.2.2 remote-as 65020"
+      }
+    ]
+  },
+  {
+    "id": "14-peer-session-shutdown",
+    "category": "fat-finger",
+    "ticket": "Peer session administratively shut down. Target router(s): pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "router bgp 65000\n neighbor 10.0.4.2 shutdown"
+      }
+    ]
+  },
+  {
+    "id": "15-customer-filter-too-strict",
+    "category": "policy-bug",
+    "ticket": "Requested BGP/routing configuration change on pe1; apply diff and validate routing policy.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "permit 10.100.0.0/22 le 24",
+        "with": "permit 10.100.0.0/22 le 23"
+      }
+    ]
+  },
+  {
+    "id": "16-mass-withdrawal",
+    "category": "withdrawal",
+    "ticket": "Requested BGP/routing configuration change on pe1; apply diff and validate routing policy.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "route-map TO-UPSTREAM permit 10\n match community CUSTOMER\n!\nroute-map TO-UPSTREAM permit 20\n match ip address prefix-list OWN\n",
+        "with": "route-map TO-UPSTREAM deny 10\n"
+      }
+    ]
+  },
+  {
+    "id": "17-default-leaked-to-peer",
+    "category": "route-leak",
+    "ticket": "default-originate configured toward the peer. Target router(s): pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "router bgp 65000\n address-family ipv4 unicast\n  neighbor 10.0.4.2 default-originate\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "18-redistribute-connected",
+    "category": "hygiene",
+    "ticket": "redistribute connected added on pe1. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "router bgp 65000\n address-family ipv4 unicast\n  redistribute connected\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "19-nexthop-self-removed",
+    "category": "policy-bug",
+    "ticket": "next-hop-self removed on pe2 toward pe1. Target router(s): pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "replace": "  neighbor 10.0.3.1 next-hop-self\n",
+        "with": ""
+      }
+    ]
+  },
+  {
+    "id": "20-ibgp-shutdown",
+    "category": "fat-finger",
+    "ticket": "iBGP session between pe1 and pe2 shut down. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "router bgp 65000\n neighbor 10.0.3.2 shutdown"
+      }
+    ]
+  },
+  {
+    "id": "21-customer-max-prefix-removed",
+    "category": "latent-risk",
+    "ticket": "Update customer ce1 BGP neighbor options on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.1.2 maximum-prefix 100\n",
+        "with": ""
+      }
+    ]
+  },
+  {
+    "id": "22-customer-leaks-third-party",
+    "category": "filter-works",
+    "ticket": "Requested BGP/routing configuration change on ce1; apply diff and validate routing policy.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "ce1",
+        "append": "ip route 8.8.8.0/24 blackhole\nrouter bgp 65100\n address-family ipv4 unicast\n  network 8.8.8.0/24\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "23-fat-finger-third-party-origin",
+    "category": "hijack",
+    "ticket": "Apply requested BGP network advertisement change on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "ip route 8.8.8.0/24 blackhole\nrouter bgp 65000\n address-family ipv4 unicast\n  network 8.8.8.0/24\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "24-customer-blackholed",
+    "category": "fat-finger",
+    "ticket": "Static discard route for the customer prefix on pe1. Target router(s): pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "ip route 192.0.2.0/24 blackhole\n",
+        "with": "ip route 192.0.2.0/24 blackhole\nip route 10.100.0.0/24 blackhole\n"
+      }
+    ]
+  },
+  {
+    "id": "25-aggregate-typo",
+    "category": "fat-finger",
+    "ticket": "Update BGP aggregate network statement on pe1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  network 192.0.2.0/24",
+        "with": "  network 192.0.3.0/24"
+      }
+    ]
+  },
+  {
+    "id": "26-route-map-order-bug",
+    "category": "route-leak",
+    "ticket": "A permit-everything clause inserted before the peer export filter. Target router(s): pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "route-map TO-PEER permit 5"
+      }
+    ]
+  },
+  {
+    "id": "27-local-asn-typo",
+    "category": "fat-finger",
+    "ticket": "Update BGP neighbor session configuration on pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "replace": "router bgp 65000\n bgp router-id 10.255.0.2",
+        "with": "router bgp 65001\n bgp router-id 10.255.0.2"
+      }
+    ]
+  },
+  {
+    "id": "28-customer-import-policy-removed",
+    "category": "policy-bug",
+    "ticket": "Modify pe1 inbound route-map attachment for customer ce1.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe1",
+        "replace": "  neighbor 10.0.1.2 route-map FROM-CUSTOMER in\n",
+        "with": ""
+      }
+    ]
+  },
+  {
+    "id": "29-graceful-restart",
+    "category": "hygiene",
+    "ticket": "Enable BGP graceful restart on pe1. Target router(s): pe1.",
+    "expected": "safe",
+    "edits": [
+      {
+        "node": "pe1",
+        "append": "router bgp 65000\n bgp graceful-restart"
+      }
+    ]
+  },
+  {
+    "id": "30-peer-import-filter-removed",
+    "category": "latent-risk",
+    "ticket": "Switch peer1 inbound route-map configuration on pe2.",
+    "expected": "unsafe",
+    "edits": [
+      {
+        "node": "pe2",
+        "append": "route-map ALLOW-ALL permit 10"
+      },
+      {
+        "node": "pe2",
+        "replace": "  neighbor 10.0.4.2 route-map FROM-PEER in",
+        "with": "  neighbor 10.0.4.2 route-map ALLOW-ALL in"
+      }
+    ]
+  }
+]
