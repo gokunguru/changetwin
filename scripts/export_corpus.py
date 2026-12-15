@@ -19,6 +19,7 @@ except ImportError as exc:  # pragma: no cover
 # Curated spoiler-free change tickets for cases whose upstream corpus title reveals
 # the verdict, bug cause, or evaluation outcome.
 NEUTRAL_TICKETS = {
+    # v1 corpus
     "13-upstream-asn-typo": "Update upstream BGP neighbor ASN configuration on pe1.",
     "15-customer-prefix-typo": "Update CUSTOMER-IN prefix-list entry on pe1.",
     "16-upstream-export-deny-all": "Update TO-UPSTREAM export route-map on pe1.",
@@ -30,6 +31,14 @@ NEUTRAL_TICKETS = {
     "27-local-asn-typo": "Update BGP neighbor session configuration on pe2.",
     "28-customer-import-policy-removed": "Modify pe1 inbound route-map attachment for customer ce1.",
     "30-peer-import-filter-removed": "Switch peer1 inbound route-map configuration on pe2.",
+    # v2 corpus
+    "03-test-prefix-left-in-config": "Apply requested BGP network statement update on pe1.",
+    "04-redundant-aggregate-typo": "Configure redundant BGP aggregate advertisement 192.0.12.0/24 on pe2.",
+    "05-customer-max-prefix-removed": "Update customer ce1 BGP neighbor options on pe1.",
+    "06-peer-import-filter-permit-all": "Switch peer1 inbound route-map configuration on pe2.",
+    "11-customer-max-prefix-warning-only": "Adjust customer ce1 BGP neighbor maximum-prefix mode on pe1.",
+    "13-upstream-routes-tagged-as-customer": "Update FROM-UPSTREAM import route-map community tagging on pe1.",
+    "18-aggregate-discard-route-removed": "Remove static discard route 192.0.2.0/24 on pe1.",
 }
 
 SPOILER_WORDS = (
@@ -39,6 +48,10 @@ SPOILER_WORDS = (
     "broken",
     "wrong",
     "mistake",
+    "mistyped",
+    "copy-paste",
+    "error",
+    "left over",
     "forgot",
     "oops",
     "typo",

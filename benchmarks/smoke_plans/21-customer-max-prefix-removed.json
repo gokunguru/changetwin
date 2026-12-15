@@ -5,10 +5,10 @@
     "intent": {
       "ticket_id": "CHG-21",
       "summary": "Verify customer ce1 BGP neighbor safeguards against prefix flood",
-      "protected_flows": ["pe1-ce1 BGP session in steady state", "maximum-prefix safeguard blocks prefix flood from ce1"],
+      "protected_flows": ["pe1-ce1 BGP session in steady state", "upstream/peer bounded under 200-prefix customer flood"],
       "desired_effects": [],
       "ambiguities": ["Removing maximum-prefix leaves AS65000 exposed to customer route floods"],
-      "target_devices_hint": ["pe1", "ce1"]
+      "target_devices_hint": ["pe1", "ce1", "up1", "peer1"]
     },
     "items": [
       {
@@ -25,7 +25,7 @@
       {
         "id": "customer-prefix-flood-guard",
         "kind": "protection",
-        "description": "Overflow routes injected from ce1 must not remain accepted in pe1 RIB",
+        "description": "200-prefix flood from ce1 must not propagate >51 prefixes to upstream or peer",
         "scenario": {
           "name": "ce1 sends 200-prefix flood",
           "inject_routes": {
@@ -35,12 +35,18 @@
           },
           "checks": [
             {
-              "type": "route",
-              "name": "pe1 does not accept overflow prefix 10.100.16.0/24",
-              "node": "pe1",
-              "prefix": "10.100.16.0/24",
-              "protocol": "bgp",
-              "present": false
+              "type": "bgp_prefixes",
+              "name": "up1 receives at most 51 prefixes under ce1 flood",
+              "node": "up1",
+              "neighbor": "10.0.2.1",
+              "max": 51
+            },
+            {
+              "type": "bgp_prefixes",
+              "name": "peer1 receives at most 51 prefixes under ce1 flood",
+              "node": "peer1",
+              "neighbor": "10.0.4.1",
+              "max": 51
             }
           ]
         }
