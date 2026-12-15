@@ -1,0 +1,277 @@
+// Package benchmark runs ChangeTwin across a frozen corpus of network change cases,
+// computes confusion-matrix metrics, and emits resumable JSONL logs + Markdown scorecards.
+package benchmark
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/pipeline"
+)
+
+// CaseItem extends corpus.Case with optional category metadata for grouped reporting.
+type CaseItem struct {
+	ID       string        `json:"id"`
+	Category string        `json:"category,omitempty"`
+	Ticket   string        `json:"ticket"`
+	Expected string        `json:"expected"` // "safe" or "unsafe"
+	Edits    []corpus.Edit `json:"edits"`
+}
+
+// CaseRecord captures the scored outcome for one benchmark case.
+type CaseRecord struct {
+	ID             string           `json:"id"`
+	Category       string           `json:"category,omitempty"`
+	Expected       string           `json:"expected"`
+	Predicted      string           `json:"predicted"` // "safe", "unsafe", or "error"
+	Correct        bool             `json:"correct"`
+	Remediated     bool             `json:"remediated,omitempty"`
+	Outcome        pipeline.Outcome `json:"outcome"`
+	KeptChecks     int              `json:"kept_checks"`
+	RejectedChecks int              `json:"rejected_checks"`
+	DurationSec    float64          `json:"duration_sec"`
+	Error          string           `json:"error,omitempty"`
+}
+
+// Summary aggregates benchmark accuracy and confusion-matrix counts.
+type Summary struct {
+	Total               int     `json:"total"`
+	Correct             int     `json:"correct"`
+	AccuracyPct         float64 `json:"accuracy_pct"`
+	TrueSafe            int     `json:"true_safe"`
+	FalseBlocked        int     `json:"false_blocked"`
+	CaughtUnsafe        int     `json:"caught_unsafe"`
+	MissedUnsafe        int     `json:"missed_unsafe"`
+	InconclusiveOrError int     `json:"inconclusive_or_error"`
+	RemediatedCount     int     `json:"remediated_count"`
+}
+
+// PipelineRunner abstracts pipeline execution for deterministic unit tests.
+type PipelineRunner interface {
+	Run(ctx context.Context, req pipeline.Request) (pipeline.Result, error)
+}
+
+// Options configures a benchmark run.
+type Options struct {
+	BaseDir         string
+	WorkRoot        string
+	TopologySummary string
+	OnlyIDs         map[string]bool
+	Resume          bool
+	OutJSONL        string
+}
+
+// LoadCases reads a JSON array of frozen CaseItem benchmarks.
+func LoadCases(path string) ([]CaseItem, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read cases %s: %w", path, err)
+	}
+	var items []CaseItem
+	if err := json.Unmarshal(data, &items); err != nil {
+		return nil, fmt.Errorf("decode cases %s: %w", path, err)
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("cases file %s is empty", path)
+	}
+	return items, nil
+}
+
+// PredictedVerdict maps an orchestrator Result back to whether the proposed
+// (unremediated) change was "safe", "unsafe", or "error".
+func PredictedVerdict(res pipeline.Result) string {
+	switch res.Outcome {
+	case pipeline.OutcomeReadyForApproval:
+		return "safe"
+	case pipeline.OutcomeFixedReadyForApproval, pipeline.OutcomeEscalateHumanReview:
+		// Both mean the proposed change failed validated checks before any fix.
+		return "unsafe"
+	default:
+		return "error"
+	}
+}
+
+// Run executes matching cases sequentially, writing incremental JSONL records so runs can resume cleanly.
+func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Options) ([]CaseRecord, Summary, error) {
+	if runner == nil {
+		return nil, Summary{}, fmt.Errorf("benchmark runner must not be nil")
+	}
+	if strings.TrimSpace(opts.BaseDir) == "" || strings.TrimSpace(opts.WorkRoot) == "" {
+		return nil, Summary{}, fmt.Errorf("BaseDir and WorkRoot are required")
+	}
+
+	existing := make(map[string]CaseRecord)
+	if opts.Resume && strings.TrimSpace(opts.OutJSONL) != "" {
+		loaded, err := readExistingJSONL(opts.OutJSONL)
+		if err != nil {
+			return nil, Summary{}, err
+		}
+		for _, rec := range loaded {
+			existing[rec.ID] = rec
+		}
+	}
+
+	var outFile *os.File
+	if strings.TrimSpace(opts.OutJSONL) != "" {
+		if err := os.MkdirAll(filepath.Dir(opts.OutJSONL), 0o755); err != nil {
+			return nil, Summary{}, fmt.Errorf("create output dir: %w", err)
+		}
+		flags := os.O_CREATE | os.O_WRONLY
+		if opts.Resume {
+			flags |= os.O_APPEND
+		} else {
+			flags |= os.O_TRUNC
+		}
+		f, err := os.OpenFile(opts.OutJSONL, flags, 0o644)
+		if err != nil {
+			return nil, Summary{}, fmt.Errorf("open jsonl %s: %w", opts.OutJSONL, err)
+		}
+		defer f.Close()
+		outFile = f
+	}
+
+	records := make([]CaseRecord, 0, len(cases))
+	for _, c := range cases {
+		if len(opts.OnlyIDs) > 0 && !opts.OnlyIDs[c.ID] {
+			continue
+		}
+		if prev, ok := existing[c.ID]; ok {
+			records = append(records, prev)
+			continue
+		}
+
+		start := time.Now()
+		res, err := runner.Run(ctx, pipeline.Request{
+			BaseDir:         opts.BaseDir,
+			WorkDir:         filepath.Join(opts.WorkRoot, c.ID),
+			TopologySummary: opts.TopologySummary,
+			Case: corpus.Case{
+				ID:       c.ID,
+				Ticket:   c.Ticket,
+				Expected: c.Expected,
+				Edits:    c.Edits,
+			},
+		})
+		dur := time.Since(start).Seconds()
+
+		rec := CaseRecord{
+			ID:          c.ID,
+			Category:    c.Category,
+			Expected:    c.Expected,
+			DurationSec: dur,
+		}
+		if err != nil {
+			rec.Predicted = "error"
+			rec.Outcome = pipeline.OutcomeInconclusive
+			rec.Error = err.Error()
+		} else {
+			rec.Outcome = res.Outcome
+			rec.Predicted = PredictedVerdict(res)
+			rec.Correct = rec.Predicted == c.Expected
+			rec.Remediated = res.Outcome == pipeline.OutcomeFixedReadyForApproval
+			rec.KeptChecks = len(res.KeptChecks)
+			rec.RejectedChecks = len(res.BaselineAudits) - len(res.KeptChecks)
+			rec.Error = res.EscalationNote
+		}
+		records = append(records, rec)
+
+		if outFile != nil {
+			line, _ := json.Marshal(rec)
+			if _, werr := outFile.Write(append(line, '\n')); werr != nil {
+				return records, Summarize(records), fmt.Errorf("write jsonl record %s: %w", c.ID, werr)
+			}
+		}
+	}
+
+	return records, Summarize(records), nil
+}
+
+// Summarize computes accuracy and confusion-matrix statistics across records.
+func Summarize(records []CaseRecord) Summary {
+	s := Summary{Total: len(records)}
+	for _, r := range records {
+		if r.Correct {
+			s.Correct++
+		}
+		if r.Remediated {
+			s.RemediatedCount++
+		}
+		switch {
+		case r.Predicted == "error":
+			s.InconclusiveOrError++
+		case r.Expected == "safe" && r.Predicted == "safe":
+			s.TrueSafe++
+		case r.Expected == "safe" && r.Predicted == "unsafe":
+			s.FalseBlocked++
+		case r.Expected == "unsafe" && r.Predicted == "unsafe":
+			s.CaughtUnsafe++
+		case r.Expected == "unsafe" && r.Predicted == "safe":
+			s.MissedUnsafe++
+		}
+	}
+	if s.Total > 0 {
+		s.AccuracyPct = (float64(s.Correct) / float64(s.Total)) * 100.0
+	}
+	return s
+}
+
+// FormatScorecardMarkdown formats a summary and per-case results table for README/reporting.
+func FormatScorecardMarkdown(title string, s Summary, records []CaseRecord) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Benchmark Scorecard: %s\n\n", title)
+	fmt.Fprintf(&b, "- **Accuracy**: %d/%d (%.1f%%)\n", s.Correct, s.Total, s.AccuracyPct)
+	fmt.Fprintf(&b, "- **Harmful changes caught**: %d (missed: %d)\n", s.CaughtUnsafe, s.MissedUnsafe)
+	fmt.Fprintf(&b, "- **Safe changes approved**: %d (false-blocked: %d)\n", s.TrueSafe, s.FalseBlocked)
+	fmt.Fprintf(&b, "- **Inconclusive / Error**: %d\n", s.InconclusiveOrError)
+	if s.RemediatedCount > 0 {
+		fmt.Fprintf(&b, "- **Caught & auto-remediated within 2 attempts**: %d\n", s.RemediatedCount)
+	}
+
+	b.WriteString("\n| Case | Expected | Predicted | Kept/Rej Checks | Outcome | Time (s) |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | ---: |\n")
+	for _, r := range records {
+		mark := "FAIL"
+		if r.Correct {
+			mark = "PASS"
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %s (%s) | %d/%d | `%s` | %.1f |\n",
+			r.ID, r.Expected, r.Predicted, mark, r.KeptChecks, r.RejectedChecks, r.Outcome, r.DurationSec)
+	}
+	return b.String()
+}
+
+func readExistingJSONL(path string) ([]CaseRecord, error) {
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open existing jsonl %s: %w", path, err)
+	}
+	defer f.Close()
+
+	var out []CaseRecord
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var rec CaseRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			return nil, fmt.Errorf("decode existing jsonl line: %w", err)
+		}
+		out = append(out, rec)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("scan existing jsonl %s: %w", path, err)
+	}
+	return out, nil
+}

@@ -1,0 +1,90 @@
+package benchmark
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gokunguru/changetwin/internal/pipeline"
+	"github.com/gokunguru/changetwin/internal/planner"
+)
+
+type mockPipeline struct {
+	results map[string]pipeline.Result
+	calls   []string
+}
+
+func (m *mockPipeline) Run(_ context.Context, req pipeline.Request) (pipeline.Result, error) {
+	m.calls = append(m.calls, req.Case.ID)
+	return m.results[req.Case.ID], nil
+}
+
+func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
+	cases := []CaseItem{
+		{ID: "06-customer-adds-prefix", Expected: "safe", Ticket: "Add prefix"},
+		{ID: "23-fat-finger-third-party-origin", Expected: "unsafe", Ticket: "Originate prefix"},
+		{ID: "30-peer-import-filter-removed", Expected: "unsafe", Ticket: "Switch peer policy"},
+	}
+
+	mp := &mockPipeline{
+		results: map[string]pipeline.Result{
+			"06-customer-adds-prefix": {
+				CaseID:     "06-customer-adds-prefix",
+				Outcome:    pipeline.OutcomeReadyForApproval,
+				Safe:       true,
+				KeptChecks: []planner.PlannedCheck{{ID: "k1"}},
+			},
+			"23-fat-finger-third-party-origin": {
+				CaseID:     "23-fat-finger-third-party-origin",
+				Outcome:    pipeline.OutcomeEscalateHumanReview,
+				Safe:       false,
+				KeptChecks: []planner.PlannedCheck{{ID: "k1"}},
+			},
+			"30-peer-import-filter-removed": {
+				CaseID:         "30-peer-import-filter-removed",
+				Outcome:        pipeline.OutcomeFixedReadyForApproval,
+				Safe:           true,
+				KeptChecks:     []planner.PlannedCheck{{ID: "k1"}, {ID: "k2"}},
+				BaselineAudits: []pipeline.BaselineAudit{{}, {}, {}},
+			},
+		},
+	}
+
+	outPath := filepath.Join(t.TempDir(), "results.jsonl")
+	records, sum, err := Run(context.Background(), mp, cases, Options{
+		BaseDir:  "/tmp/base",
+		WorkRoot: filepath.Join(t.TempDir(), "work"),
+		OnlyIDs:  map[string]bool{"06-customer-adds-prefix": true, "30-peer-import-filter-removed": true},
+		OutJSONL: outPath,
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if len(records) != 2 || sum.Correct != 2 || sum.CaughtUnsafe != 1 || sum.TrueSafe != 1 || sum.RemediatedCount != 1 {
+		t.Fatalf("unexpected summary %+v records=%+v", sum, records)
+	}
+
+	// Second run with --resume across ALL 3 cases should execute ONLY case 23!
+	mp.calls = nil
+	records2, sum2, err := Run(context.Background(), mp, cases, Options{
+		BaseDir:  "/tmp/base",
+		WorkRoot: filepath.Join(t.TempDir(), "work"),
+		Resume:   true,
+		OutJSONL: outPath,
+	})
+	if err != nil {
+		t.Fatalf("Resume Run failed: %v", err)
+	}
+	if len(mp.calls) != 1 || mp.calls[0] != "23-fat-finger-third-party-origin" {
+		t.Fatalf("expected only case 23 called on resume, got %v", mp.calls)
+	}
+	if sum2.Total != 3 || sum2.Correct != 3 || sum2.AccuracyPct != 100.0 || len(records2) != 3 {
+		t.Fatalf("unexpected resumed summary %+v", sum2)
+	}
+
+	md := FormatScorecardMarkdown("ChangeTwin v1", sum2, records2)
+	if !strings.Contains(md, "3/3 (100.0%)") || !strings.Contains(md, "OutcomeFixedReadyForApproval") && !strings.Contains(md, "fixed_ready_for_human_approval") {
+		t.Fatalf("unexpected markdown:\n%s", md)
+	}
+}

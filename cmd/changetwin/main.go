@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gokunguru/changetwin/internal/benchmark"
 	"github.com/gokunguru/changetwin/internal/corpus"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
 	"github.com/gokunguru/changetwin/internal/nexus"
@@ -33,6 +34,8 @@ func main() {
 		runPingNexus()
 	case "run-case":
 		runCase(os.Args[2:])
+	case "benchmark":
+		runBenchmark(os.Args[2:])
 	case "sample-yaml":
 		runSampleYAML(os.Args[2:])
 	default:
@@ -47,6 +50,7 @@ func printUsage() {
 	fmt.Println("  changetwin check-env     Verify Fireworks Nexus config and Netdryrun CLI availability")
 	fmt.Println("  changetwin ping-nexus    Send a one-word health prompt through Fireworks Nexus")
 	fmt.Println("  changetwin run-case      Run end-to-end validation for a JSON change case")
+	fmt.Println("  changetwin benchmark     Run ChangeTwin across a frozen corpus JSON and emit scorecard")
 	fmt.Println("  changetwin sample-yaml   Print a sample Netdryrun v0.4.3 YAML for pre-flight CLI verification")
 }
 
@@ -143,6 +147,79 @@ func runCase(args []string) {
 		return
 	}
 	fmt.Print(pipeline.FormatReportMarkdown(res))
+}
+
+func runBenchmark(args []string) {
+	fs := flag.NewFlagSet("benchmark", flag.ExitOnError)
+	baseDir := fs.String("base", "", "Path to Netdryrun base lab directory")
+	casesPath := fs.String("cases", "", "Path to frozen cases JSON file")
+	outPath := fs.String("out", "/tmp/changetwin-bench.jsonl", "Resumable JSONL output path")
+	workRoot := fs.String("work", "/tmp/changetwin-bench-work", "Scratch work root directory")
+	topo := fs.String("topo", defaultCorpusTopo, "Compact topology summary string")
+	only := fs.String("only", "", "Comma-separated case ID prefixes to run (e.g. 06,18,21,23,30)")
+	rawMode := fs.Bool("raw", false, "Disable baseline test-the-tests filter (ablation mode)")
+	maxFix := fs.Int("max-fix", 0, "Maximum bounded config-fix attempts (0-2)")
+	resume := fs.Bool("resume", false, "Skip case IDs already recorded in --out")
+	_ = fs.Parse(args)
+
+	if strings.TrimSpace(*baseDir) == "" || strings.TrimSpace(*casesPath) == "" {
+		fmt.Fprintln(os.Stderr, "error: --base and --cases are required")
+		os.Exit(2)
+	}
+
+	cases, err := benchmark.LoadCases(*casesPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	var onlyMap map[string]bool
+	if strings.TrimSpace(*only) != "" {
+		onlyMap = make(map[string]bool)
+		prefixes := strings.Split(*only, ",")
+		for _, c := range cases {
+			for _, p := range prefixes {
+				p = strings.TrimSpace(p)
+				if p != "" && (c.ID == p || strings.HasPrefix(c.ID, p)) {
+					onlyMap[c.ID] = true
+				}
+			}
+		}
+	}
+
+	cfg, err := nexus.ConfigFromEnv()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nexus config error: %v\n", err)
+		os.Exit(1)
+	}
+
+	orch := pipeline.New(
+		planner.New(nexus.NewClient(cfg)),
+		netdryrun.NewRunner(netdryrun.OSExecutor{}),
+		pipeline.Config{
+			StrictTestTheTests: !*rawMode,
+			MaxFixAttempts:     *maxFix,
+		},
+	)
+
+	records, summary, err := benchmark.Run(context.Background(), orch, cases, benchmark.Options{
+		BaseDir:         *baseDir,
+		WorkRoot:        *workRoot,
+		TopologySummary: *topo,
+		OnlyIDs:         onlyMap,
+		Resume:          *resume,
+		OutJSONL:        *outPath,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "benchmark failed: %v\n", err)
+		os.Exit(1)
+	}
+
+	modeTitle := "ChangeTwin (test-the-tests)"
+	if *rawMode {
+		modeTitle = "ChangeTwin (raw ablation)"
+	}
+	fmt.Print(benchmark.FormatScorecardMarkdown(modeTitle, summary, records))
 }
 
 func runSampleYAML(args []string) {
