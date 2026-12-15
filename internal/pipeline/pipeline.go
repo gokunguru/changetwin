@@ -163,10 +163,17 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	out.BaselineAudits = audits
 	out.KeptChecks = kept
 
-	if len(kept) == 0 {
+	hasSteadyState := false
+	for _, k := range kept {
+		if k.Check != nil {
+			hasSteadyState = true
+			break
+		}
+	}
+	if len(kept) == 0 || !hasSteadyState {
 		out.Outcome = OutcomeEscalateNoValidChecks
 		out.Safe = false
-		out.EscalationNote = "no candidate checks survived baseline test-the-tests validation"
+		out.EscalationNote = "no valid steady-state checks survived baseline test-the-tests validation"
 		return out, nil
 	}
 
@@ -287,8 +294,35 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 	kept := make([]planner.PlannedCheck, 0, len(items))
 	audits := make([]BaselineAudit, 0, len(items))
 
-	for i, item := range items {
-		cand, spec, err := item.ToCandidate(labFile, timeout)
+	// Evaluate steady-state checks first so we have a verified passing protection anchor for any scenarios.
+	ordered := make([]planner.PlannedCheck, 0, len(items))
+	for _, it := range items {
+		if it.Check != nil {
+			ordered = append(ordered, it)
+		}
+	}
+	for _, it := range items {
+		if it.Check == nil {
+			ordered = append(ordered, it)
+		}
+	}
+
+	var anchor *schema.CheckSpec
+	for i, item := range ordered {
+		if item.Scenario != nil && anchor == nil {
+			audits = append(audits, BaselineAudit{
+				Check:   item,
+				Verdict: schema.VerdictInconclusive,
+				Decision: filter.Decision{
+					CheckID: item.ID,
+					Keep:    false,
+					Reason:  "rejected scenario: requires at least one passing steady-state protection anchor check",
+				},
+			})
+			continue
+		}
+
+		cand, _, err := item.ToCandidateWithAnchor(labFile, timeout, anchor)
 		if err != nil {
 			return nil, nil, fmt.Errorf("candidate[%d] (%s): %w", i, item.ID, err)
 		}
@@ -308,7 +342,6 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 			})
 			continue
 		}
-		_ = spec
 
 		if !o.cfg.StrictTestTheTests {
 			decision := filter.Decision{
@@ -318,6 +351,10 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 			}
 			audits = append(audits, BaselineAudit{Check: item, Verdict: schema.VerdictNotTested, Decision: decision})
 			kept = append(kept, item)
+			if anchor == nil && item.Check != nil {
+				c := *item.Check
+				anchor = &c
+			}
 			continue
 		}
 
@@ -336,6 +373,10 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 		})
 		if decision.Keep {
 			kept = append(kept, item)
+			if anchor == nil && item.Check != nil && item.Kind == schema.KindProtection {
+				c := *item.Check
+				anchor = &c
+			}
 		}
 	}
 

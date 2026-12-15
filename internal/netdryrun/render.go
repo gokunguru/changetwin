@@ -22,56 +22,64 @@ func ValidateSpec(spec schema.Spec) error {
 	if strings.TrimSpace(spec.Lab) == "" {
 		return fmt.Errorf("spec.lab must not be empty")
 	}
-	if len(spec.Checks) == 0 && len(spec.Scenarios) == 0 {
-		return fmt.Errorf("spec must contain at least one check or scenario")
+	if len(spec.Checks) == 0 {
+		return fmt.Errorf("spec must contain at least one top-level check (required by netdryrun)")
 	}
 	for i, chk := range spec.Checks {
-		if err := validateCheck(chk, fmt.Sprintf("checks[%d]", i)); err != nil {
+		if err := ValidateCheck(chk, fmt.Sprintf("checks[%d]", i)); err != nil {
 			return err
 		}
 	}
 	for i, sc := range spec.Scenarios {
-		where := fmt.Sprintf("scenarios[%d]", i)
-		if strings.TrimSpace(sc.Name) == "" {
-			return fmt.Errorf("%s: name must not be empty", where)
-		}
-		if sc.LinkDown == nil && sc.InjectRoutes == nil {
-			return fmt.Errorf("%s: must define link_down or inject_routes", where)
-		}
-		if sc.LinkDown != nil && sc.InjectRoutes != nil {
-			return fmt.Errorf("%s: cannot define both link_down and inject_routes", where)
-		}
-		if sc.LinkDown != nil {
-			if strings.TrimSpace(sc.LinkDown.Node) == "" || strings.TrimSpace(sc.LinkDown.Interface) == "" {
-				return fmt.Errorf("%s.link_down: node and interface are required", where)
-			}
-		}
-		if sc.InjectRoutes != nil {
-			if strings.TrimSpace(sc.InjectRoutes.Node) == "" {
-				return fmt.Errorf("%s.inject_routes: node is required", where)
-			}
-			hasCount := sc.InjectRoutes.Count > 0
-			hasPrefixes := len(sc.InjectRoutes.Prefixes) > 0
-			if !hasCount && !hasPrefixes {
-				return fmt.Errorf("%s.inject_routes: requires either count or prefixes", where)
-			}
-			if hasCount && strings.TrimSpace(sc.InjectRoutes.From) == "" {
-				return fmt.Errorf("%s.inject_routes: from prefix is required when count is set", where)
-			}
-		}
-		if len(sc.Checks) == 0 {
-			return fmt.Errorf("%s: scenario must include at least one check", where)
-		}
-		for j, chk := range sc.Checks {
-			if err := validateCheck(chk, fmt.Sprintf("%s.checks[%d]", where, j)); err != nil {
-				return err
-			}
+		if err := ValidateScenario(sc, fmt.Sprintf("scenarios[%d]", i)); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func validateCheck(chk schema.CheckSpec, where string) error {
+// ValidateScenario validates one scenario definition independently.
+func ValidateScenario(sc schema.ScenarioSpec, where string) error {
+	if strings.TrimSpace(sc.Name) == "" {
+		return fmt.Errorf("%s: name must not be empty", where)
+	}
+	if sc.LinkDown == nil && sc.InjectRoutes == nil {
+		return fmt.Errorf("%s: must define link_down or inject_routes", where)
+	}
+	if sc.LinkDown != nil && sc.InjectRoutes != nil {
+		return fmt.Errorf("%s: cannot define both link_down and inject_routes", where)
+	}
+	if sc.LinkDown != nil {
+		if strings.TrimSpace(sc.LinkDown.Node) == "" || strings.TrimSpace(sc.LinkDown.Interface) == "" {
+			return fmt.Errorf("%s.link_down: node and interface are required", where)
+		}
+	}
+	if sc.InjectRoutes != nil {
+		if strings.TrimSpace(sc.InjectRoutes.Node) == "" {
+			return fmt.Errorf("%s.inject_routes: node is required", where)
+		}
+		hasCount := sc.InjectRoutes.Count > 0
+		hasPrefixes := len(sc.InjectRoutes.Prefixes) > 0
+		if !hasCount && !hasPrefixes {
+			return fmt.Errorf("%s.inject_routes: requires either count or prefixes", where)
+		}
+		if hasCount && strings.TrimSpace(sc.InjectRoutes.From) == "" {
+			return fmt.Errorf("%s.inject_routes: from prefix is required when count is set", where)
+		}
+	}
+	if len(sc.Checks) == 0 {
+		return fmt.Errorf("%s: scenario must include at least one check", where)
+	}
+	for j, chk := range sc.Checks {
+		if err := ValidateCheck(chk, fmt.Sprintf("%s.checks[%d]", where, j)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateCheck validates one check definition independently.
+func ValidateCheck(chk schema.CheckSpec, where string) error {
 	if !validCheckTypes[chk.Type] {
 		return fmt.Errorf("%s: unsupported check type %q", where, chk.Type)
 	}

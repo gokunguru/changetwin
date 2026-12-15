@@ -106,7 +106,8 @@ Rules for Netdryrun v0.4.3 schema:
 3. Classify invariants that must hold BEFORE and AFTER the change as "protection".
    Classify newly requested outcomes (e.g. a newly announced customer prefix or loosened policy) as "desired_effect".
 4. If the ticket is vague or omits bounds, list open questions under "intent.ambiguities" instead of inventing unrequested policy relaxations.
-5. Keep checks focused and minimal (high signal, low token cost).`
+5. Every plan MUST include at least one steady-state "protection" check (Netdryrun v0.4.3 requires a non-empty top-level "checks" list).
+6. Keep checks focused and minimal (high signal, low token cost).`
 
 const fixSystemPrompt = `You are ChangeTwin proposing a minimal FRR configuration fix for a failing validation check.
 STRICT INVARIANT: You are ONLY modifying router configs via search/replace or append edits. NEVER suggest weakening or modifying validation checks.
@@ -173,11 +174,7 @@ func ParsePlanOutput(raw, labFile string, timeout int) (Plan, error) {
 		if item.Kind != schema.KindProtection && item.Kind != schema.KindDesiredEffect {
 			return Plan{}, fmt.Errorf("item[%d] (%s): invalid kind %q", i, item.ID, item.Kind)
 		}
-		spec, err := item.ToSpec(labFile, timeout)
-		if err != nil {
-			return Plan{}, fmt.Errorf("item[%d] (%s): %w", i, item.ID, err)
-		}
-		if err := netdryrun.ValidateSpec(spec); err != nil {
+		if err := item.Validate(); err != nil {
 			return Plan{}, fmt.Errorf("item[%d] (%s): %w", i, item.ID, err)
 		}
 	}
@@ -237,10 +234,22 @@ func (p *Planner) ProposeConfigFix(ctx context.Context, ticket, topologySummary,
 	return resp.Edits, resp.Summary, nil
 }
 
-// ToSpec builds a standalone single-item schema.Spec for pre-change baseline verification.
-func (c PlannedCheck) ToSpec(labFile string, timeout int) (schema.Spec, error) {
+// Validate checks a single PlannedCheck independent of top-level spec assembly.
+func (c PlannedCheck) Validate() error {
 	if (c.Check == nil) == (c.Scenario == nil) {
-		return schema.Spec{}, fmt.Errorf("must set exactly one of check or scenario")
+		return fmt.Errorf("must set exactly one of check or scenario")
+	}
+	if c.Check != nil {
+		return netdryrun.ValidateCheck(*c.Check, "check")
+	}
+	return netdryrun.ValidateScenario(*c.Scenario, "scenario")
+}
+
+// ToSpec builds a standalone schema.Spec for pre-change baseline verification.
+// Scenarios require a passing top-level anchor check because Netdryrun v0.4.3 rejects empty top-level checks.
+func (c PlannedCheck) ToSpec(labFile string, timeout int, anchor *schema.CheckSpec) (schema.Spec, error) {
+	if err := c.Validate(); err != nil {
+		return schema.Spec{}, err
 	}
 	spec := schema.Spec{
 		Lab:     labFile,
@@ -248,15 +257,24 @@ func (c PlannedCheck) ToSpec(labFile string, timeout int) (schema.Spec, error) {
 	}
 	if c.Check != nil {
 		spec.Checks = []schema.CheckSpec{*c.Check}
-	} else {
-		spec.Scenarios = []schema.ScenarioSpec{*c.Scenario}
+		return spec, nil
 	}
+	if anchor == nil {
+		return schema.Spec{}, fmt.Errorf("scenario check requires a top-level steady-state anchor check for netdryrun validate")
+	}
+	spec.Checks = []schema.CheckSpec{*anchor}
+	spec.Scenarios = []schema.ScenarioSpec{*c.Scenario}
 	return spec, nil
 }
 
-// ToCandidate converts a PlannedCheck into a schema.CandidateCheck with rendered YAML.
+// ToCandidate converts a steady-state PlannedCheck into a schema.CandidateCheck with rendered YAML.
 func (c PlannedCheck) ToCandidate(labFile string, timeout int) (schema.CandidateCheck, schema.Spec, error) {
-	spec, err := c.ToSpec(labFile, timeout)
+	return c.ToCandidateWithAnchor(labFile, timeout, nil)
+}
+
+// ToCandidateWithAnchor converts a PlannedCheck (including scenarios via anchor) into a schema.CandidateCheck.
+func (c PlannedCheck) ToCandidateWithAnchor(labFile string, timeout int, anchor *schema.CheckSpec) (schema.CandidateCheck, schema.Spec, error) {
+	spec, err := c.ToSpec(labFile, timeout, anchor)
 	if err != nil {
 		return schema.CandidateCheck{}, schema.Spec{}, err
 	}

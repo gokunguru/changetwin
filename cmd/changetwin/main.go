@@ -168,26 +168,38 @@ func runSampleYAML(args []string) {
 		}}
 	case "30":
 		pFalse := false
-		items = []planner.PlannedCheck{{
-			ID:   "peer-import-filter-guard",
-			Kind: schema.KindProtection,
-			Scenario: &schema.ScenarioSpec{
-				Name: "peer1 unauthorized bogon injection",
-				InjectRoutes: &schema.InjectRoutesSpec{
-					Node:     "peer1",
-					Prefixes: []string{"10.100.0.0/25", "8.8.8.0/24"},
-					ASPath:   []int{65400},
-				},
-				Checks: []schema.CheckSpec{{
-					Type:     "route",
-					Name:     "pe2 rejects 8.8.8.0/24 from peer1",
+		items = []planner.PlannedCheck{
+			{
+				ID:   "peer-session-up",
+				Kind: schema.KindProtection,
+				Check: &schema.CheckSpec{
+					Type:     "bgp_session",
+					Name:     "pe2 BGP session to peer1 is established",
 					Node:     "pe2",
-					Prefix:   "8.8.8.0/24",
-					Protocol: "bgp",
-					Present:  &pFalse,
-				}},
+					Neighbor: "10.0.4.2",
+				},
 			},
-		}}
+			{
+				ID:   "peer-import-filter-guard",
+				Kind: schema.KindProtection,
+				Scenario: &schema.ScenarioSpec{
+					Name: "peer1 unauthorized bogon injection",
+					InjectRoutes: &schema.InjectRoutesSpec{
+						Node:     "peer1",
+						Prefixes: []string{"10.100.0.0/25", "8.8.8.0/24"},
+						ASPath:   []int{65400},
+					},
+					Checks: []schema.CheckSpec{{
+						Type:     "route",
+						Name:     "pe2 rejects 8.8.8.0/24 from peer1",
+						Node:     "pe2",
+						Prefix:   "8.8.8.0/24",
+						Protocol: "bgp",
+						Present:  &pFalse,
+					}},
+				},
+			},
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "unknown preset %q (use 06 or 30)\n", *preset)
 		os.Exit(2)

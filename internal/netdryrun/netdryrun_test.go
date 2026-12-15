@@ -127,6 +127,17 @@ func TestValidateSpec_RejectsInvalidSpecs(t *testing.T) {
 			Lab: "topology.clab.yml",
 			Scenarios: []schema.ScenarioSpec{
 				{
+					Name:         "scenario without top-level checks",
+					InjectRoutes: &schema.InjectRoutesSpec{Node: "ce1", Count: 50, From: "10.100.16.0/24"},
+					Checks:       []schema.CheckSpec{{Type: "bgp_session", Node: "pe1", Neighbor: "10.0.1.2"}},
+				},
+			},
+		},
+		{
+			Lab:    "topology.clab.yml",
+			Checks: []schema.CheckSpec{{Type: "bgp_session", Node: "pe1", Neighbor: "10.0.1.2"}},
+			Scenarios: []schema.ScenarioSpec{
+				{
 					Name:         "bad inject",
 					InjectRoutes: &schema.InjectRoutesSpec{Node: "ce1", Count: 50}, // missing from
 					Checks:       []schema.CheckSpec{{Type: "bgp_session", Node: "pe1", Neighbor: "10.0.1.2"}},
