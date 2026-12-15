@@ -142,7 +142,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	plan, err := o.planner.Plan(ctx, planner.PlanInput{
 		LabFile:         labFile,
 		Timeout:         o.cfg.Timeout,
-		TicketID:        req.Case.ID,
+		TicketID:        opaqueTicketID(req.Case.ID),
 		Ticket:          req.Case.Ticket,
 		TopologySummary: req.TopologySummary,
 		Diff:            diffText,
@@ -459,4 +459,26 @@ func fileSHA256(path string) (string, error) {
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// opaqueTicketID prevents descriptive corpus slugs (e.g. "23-fat-finger-...") from leaking into LLM prompts.
+func opaqueTicketID(caseID string) string {
+	s := strings.TrimSpace(caseID)
+	if s == "" {
+		return "CHG-00"
+	}
+	if idx := strings.IndexByte(s, '-'); idx > 0 {
+		prefix := s[:idx]
+		allDigits := true
+		for i := 0; i < len(prefix); i++ {
+			if prefix[i] < '0' || prefix[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return "CHG-" + prefix
+		}
+	}
+	return "CHG-CASE"
 }

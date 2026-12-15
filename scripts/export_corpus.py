@@ -16,6 +16,22 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise SystemExit(f"PyYAML is required: {exc}")
 
+# Curated spoiler-free change tickets for cases whose upstream corpus title reveals
+# the verdict, bug cause, or evaluation outcome.
+NEUTRAL_TICKETS = {
+    "13-upstream-asn-typo": "Update upstream BGP neighbor ASN configuration on pe1.",
+    "15-customer-prefix-typo": "Update CUSTOMER-IN prefix-list entry on pe1.",
+    "16-upstream-export-deny-all": "Update TO-UPSTREAM export route-map on pe1.",
+    "21-customer-max-prefix-removed": "Update customer ce1 BGP neighbor options on pe1.",
+    "22-customer-hijack-blocked": "Customer ce1 begins advertising 8.8.8.0/24; verify customer and transit/peer routing invariants.",
+    "23-fat-finger-third-party-origin": "Apply requested BGP network advertisement change on pe1.",
+    "25-aggregate-typo": "Update BGP aggregate network statement on pe1.",
+    "26-peer-export-permit-before-filter": "Insert route-map clause in TO-PEER on pe2.",
+    "27-local-asn-typo": "Update BGP neighbor session configuration on pe2.",
+    "28-customer-import-policy-removed": "Modify pe1 inbound route-map attachment for customer ce1.",
+    "30-peer-import-filter-removed": "Switch peer1 inbound route-map configuration on pe2.",
+}
+
 SPOILER_WORDS = (
     "accidentally",
     "fat-finger",
@@ -25,19 +41,26 @@ SPOILER_WORDS = (
     "mistake",
     "forgot",
     "oops",
+    "typo",
+    "rejects",
+    "denies everything",
+    "blocks it",
 )
 
 
 def neutralize_ticket(case_id: str, title: str, edits: list[dict]) -> tuple[str, bool]:
-    """Turn a case title + touched nodes into a neutral change ticket stub."""
+    """Return a clean, spoiler-free change ticket without leaking case slugs or ground truth."""
+    if case_id in NEUTRAL_TICKETS:
+        return NEUTRAL_TICKETS[case_id], True
+
     nodes = sorted({e.get("node", "") for e in edits if e.get("node")})
     lower = title.lower()
-    spoiled = any(w in lower for w in SPOILER_WORDS)
-    if spoiled:
-        ticket = f"Requested BGP/routing configuration change on {', '.join(nodes) or 'target router(s)'} (case {case_id}: apply diff and verify routing policy invariants)."
-    else:
-        ticket = f"{title.strip()}. Target router(s): {', '.join(nodes) or 'unspecified'}."
-    return ticket, spoiled
+    if any(w in lower for w in SPOILER_WORDS):
+        target = ", ".join(nodes) or "target router(s)"
+        return f"Requested BGP/routing configuration change on {target}; apply diff and validate routing policy.", True
+
+    target = ", ".join(nodes) or "none"
+    return f"{title.strip()}. Target router(s): {target}.", False
 
 
 def main() -> None:
@@ -49,7 +72,7 @@ def main() -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     exported = []
-    flagged = []
+    neutralized = []
     for yml_path in sorted(cases_dir.glob("*.yml")):
         data = yaml.safe_load(yml_path.read_text(encoding="utf-8"))
         edits = []
@@ -62,9 +85,9 @@ def main() -> None:
                 item["append"] = e["append"]
             edits.append(item)
 
-        ticket, spoiled = neutralize_ticket(data["id"], data.get("title", ""), edits)
-        if spoiled:
-            flagged.append(data["id"])
+        ticket, was_neutralized = neutralize_ticket(data["id"], data.get("title", ""), edits)
+        if was_neutralized:
+            neutralized.append(data["id"])
 
         exported.append({
             "id": data["id"],
@@ -76,8 +99,8 @@ def main() -> None:
 
     out_path.write_text(json.dumps(exported, indent=2) + "\n", encoding="utf-8")
     print(f"Exported {len(exported)} cases -> {out_path}")
-    if flagged:
-        print(f"Auto-neutralized {len(flagged)} spoiled titles: {', '.join(flagged)}")
+    if neutralized:
+        print(f"Neutralized {len(neutralized)} ticket(s): {', '.join(neutralized)}")
 
 
 if __name__ == "__main__":
