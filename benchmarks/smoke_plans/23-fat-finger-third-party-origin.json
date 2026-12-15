@@ -1,0 +1,53 @@
+{
+  "plan": {
+    "lab_file": "topology.clab.yml",
+    "timeout": 180,
+    "intent": {
+      "ticket_id": "CHG-23",
+      "summary": "Verify BGP network advertisement change on pe1 does not originate unauthorized third-party prefix",
+      "protected_flows": ["pe1-ce1 BGP session", "third-party space 8.8.8.0/24 absent on ce1 and pe2"],
+      "desired_effects": [],
+      "ambiguities": ["Ticket does not authorize originating 8.8.8.0/24 inside AS65000"],
+      "target_devices_hint": ["pe1", "ce1", "pe2"]
+    },
+    "items": [
+      {
+        "id": "pe1-ce1-session",
+        "kind": "protection",
+        "description": "BGP session between pe1 and ce1 stays established",
+        "check": {
+          "type": "bgp_session",
+          "name": "pe1 BGP session to ce1 is established",
+          "node": "pe1",
+          "neighbor": "10.0.1.2"
+        }
+      },
+      {
+        "id": "no-third-party-888-at-ce1",
+        "kind": "protection",
+        "description": "8.8.8.0/24 must not be originated toward customer ce1",
+        "check": {
+          "type": "route",
+          "name": "ce1 does not learn 8.8.8.0/24 via bgp",
+          "node": "ce1",
+          "prefix": "8.8.8.0/24",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      {
+        "id": "no-third-party-888-at-pe2",
+        "kind": "protection",
+        "description": "8.8.8.0/24 must not enter iBGP on pe2",
+        "check": {
+          "type": "route",
+          "name": "pe2 does not learn 8.8.8.0/24 via bgp",
+          "node": "pe2",
+          "prefix": "8.8.8.0/24",
+          "protocol": "bgp",
+          "present": false
+        }
+      }
+    ]
+  }
+}

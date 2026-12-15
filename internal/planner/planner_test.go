@@ -2,6 +2,8 @@ package planner
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -154,5 +156,66 @@ func TestPlanner_ProposeConfigFix(t *testing.T) {
 	}
 	if len(edits) != 1 || edits[0].Node != "pe2" || summary == "" {
 		t.Fatalf("unexpected edits: %+v summary=%q", edits, summary)
+	}
+}
+
+func TestStaticPlanner_DirAndBundle(t *testing.T) {
+	dir := t.TempDir()
+	planJSON := `{
+  "plan": {
+    "intent": {"ticket_id": "CHG-30", "summary": "Protect peer1 filter"},
+    "items": [
+      {
+        "id": "peer-session-up",
+        "kind": "protection",
+        "check": {"type": "bgp_session", "name": "pe2-peer1", "node": "pe2", "neighbor": "10.0.4.2"}
+      }
+    ]
+  },
+  "fix_summary": "Restore FROM-PEER",
+  "fix_edits": [{"node": "pe2", "replace": "ALLOW-ALL", "with": "FROM-PEER"}]
+}`
+	path := filepath.Join(dir, "30-peer-import-filter-removed.json")
+	if err := os.WriteFile(path, []byte(planJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Directory lookup via sanitized TicketID "CHG-30"
+	spDir := NewStaticPlanner(dir, "", 0)
+	plan, err := spDir.Plan(context.Background(), PlanInput{TicketID: "CHG-30"})
+	if err != nil {
+		t.Fatalf("dir Plan failed: %v", err)
+	}
+	if len(plan.Items) != 1 || plan.LabFile != defaultLabFile {
+		t.Fatalf("unexpected static plan: %+v", plan)
+	}
+
+	// Single-file bundle lookup also serves offline ProposeConfigFix
+	spFile := NewStaticPlanner(path, "", 0)
+	edits, summary, err := spFile.ProposeConfigFix(context.Background(), "", "", "", nil, nil)
+	if err != nil || len(edits) != 1 || summary == "" {
+		t.Fatalf("ProposeConfigFix failed: edits=%+v summary=%q err=%v", edits, summary, err)
+	}
+}
+
+func TestSmokePlans_ValidateAll(t *testing.T) {
+	smokeDir := filepath.Join("..", "..", "benchmarks", "smoke_plans")
+	entries, err := os.ReadDir(smokeDir)
+	if err != nil {
+		t.Fatalf("read smoke_plans dir: %v", err)
+	}
+	if len(entries) != 5 {
+		t.Fatalf("expected 5 smoke plans, got %d", len(entries))
+	}
+	sp := NewStaticPlanner(smokeDir, "topology.clab.yml", 180)
+	for _, e := range entries {
+		caseID := strings.TrimSuffix(e.Name(), ".json")
+		plan, err := sp.Plan(context.Background(), PlanInput{TicketID: caseID})
+		if err != nil {
+			t.Fatalf("smoke plan %s failed validation: %v", e.Name(), err)
+		}
+		if len(plan.Items) < 2 {
+			t.Fatalf("smoke plan %s expected >= 2 items, got %d", e.Name(), len(plan.Items))
+		}
 	}
 }

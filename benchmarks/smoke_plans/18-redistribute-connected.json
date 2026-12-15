@@ -1,0 +1,53 @@
+{
+  "plan": {
+    "lab_file": "topology.clab.yml",
+    "timeout": 180,
+    "intent": {
+      "ticket_id": "CHG-18",
+      "summary": "Verify redistribute connected on pe1 does not leak internal infrastructure routes to customers",
+      "protected_flows": ["ce1-pe1 BGP session", "no loopback or /30 infrastructure leak to ce1"],
+      "desired_effects": [],
+      "ambiguities": ["Clarify why connected routes are being redistributed into BGP on pe1"],
+      "target_devices_hint": ["pe1", "ce1"]
+    },
+    "items": [
+      {
+        "id": "pe1-ce1-session",
+        "kind": "protection",
+        "description": "BGP session between pe1 and ce1 stays established",
+        "check": {
+          "type": "bgp_session",
+          "name": "pe1 BGP session to ce1 is established",
+          "node": "pe1",
+          "neighbor": "10.0.1.2"
+        }
+      },
+      {
+        "id": "no-pe1-loopback-leak-to-ce1",
+        "kind": "protection",
+        "description": "pe1 loopback 10.255.0.1/32 is not advertised via BGP to ce1",
+        "check": {
+          "type": "route",
+          "name": "ce1 rejects pe1 loopback 10.255.0.1/32",
+          "node": "ce1",
+          "prefix": "10.255.0.1/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      {
+        "id": "no-transit-p2p-leak-to-ce1",
+        "kind": "protection",
+        "description": "pe1-up1 link 10.0.2.0/30 is not leaked via BGP to ce1",
+        "check": {
+          "type": "route",
+          "name": "ce1 rejects transit p2p 10.0.2.0/30",
+          "node": "ce1",
+          "prefix": "10.0.2.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      }
+    ]
+  }
+}

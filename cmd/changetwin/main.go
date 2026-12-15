@@ -90,11 +90,13 @@ func runPingNexus() {
 func runCase(args []string) {
 	fs := flag.NewFlagSet("run-case", flag.ExitOnError)
 	baseDir := fs.String("base", "", "Path to Netdryrun base lab directory (e.g. ~/workspace/Netdryrun/corpus/base)")
-	casePath := fs.String("case", "", "Path to ChangeTwin case JSON file")
+	casePath := fs.String("case", "", "Path to ChangeTwin case JSON file (single object or array with --case-id)")
+	caseID := fs.String("case-id", "", "Case ID prefix when --case points to a corpus JSON array (e.g. 30)")
 	workDir := fs.String("work", "/tmp/changetwin-work", "Scratch directory for baseline/candidate labs")
 	topo := fs.String("topo", defaultCorpusTopo, "Compact topology summary string")
 	rawMode := fs.Bool("raw", false, "Disable baseline test-the-tests filter (ablation mode)")
 	maxFix := fs.Int("max-fix", 2, "Maximum bounded config-fix attempts (0-2)")
+	planFile := fs.String("plan", "", "Optional static plan JSON file (runs offline without Nexus API)")
 	jsonOut := fs.Bool("json", false, "Emit full JSON result instead of Markdown report")
 	_ = fs.Parse(args)
 
@@ -108,20 +110,20 @@ func runCase(args []string) {
 		fmt.Fprintf(os.Stderr, "read case %s: %v\n", *casePath, err)
 		os.Exit(1)
 	}
-	var c corpus.Case
-	if err := json.Unmarshal(rawCase, &c); err != nil {
+	c, err := loadSingleCase(rawCase, *caseID)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "decode case %s: %v\n", *casePath, err)
 		os.Exit(1)
 	}
 
-	cfg, err := nexus.ConfigFromEnv()
+	pl, err := buildPlanner(*planFile)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "nexus config error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
 
 	orch := pipeline.New(
-		planner.New(nexus.NewClient(cfg)),
+		pl,
 		netdryrun.NewRunner(netdryrun.OSExecutor{}),
 		pipeline.Config{
 			StrictTestTheTests: !*rawMode,
@@ -159,6 +161,7 @@ func runBenchmark(args []string) {
 	only := fs.String("only", "", "Comma-separated case ID prefixes to run (e.g. 06,18,21,23,30)")
 	rawMode := fs.Bool("raw", false, "Disable baseline test-the-tests filter (ablation mode)")
 	maxFix := fs.Int("max-fix", 0, "Maximum bounded config-fix attempts (0-2)")
+	plansDir := fs.String("plans-dir", "", "Optional directory of offline plan JSON files (zero-LLM lab validation)")
 	resume := fs.Bool("resume", false, "Skip case IDs already recorded in --out")
 	_ = fs.Parse(args)
 
@@ -187,14 +190,14 @@ func runBenchmark(args []string) {
 		}
 	}
 
-	cfg, err := nexus.ConfigFromEnv()
+	pl, err := buildPlanner(*plansDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "nexus config error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
 
 	orch := pipeline.New(
-		planner.New(nexus.NewClient(cfg)),
+		pl,
 		netdryrun.NewRunner(netdryrun.OSExecutor{}),
 		pipeline.Config{
 			StrictTestTheTests: !*rawMode,
@@ -220,6 +223,41 @@ func runBenchmark(args []string) {
 		modeTitle = "ChangeTwin (raw ablation)"
 	}
 	fmt.Print(benchmark.FormatScorecardMarkdown(modeTitle, summary, records))
+}
+
+func buildPlanner(planPath string) (pipeline.PlannerClient, error) {
+	if strings.TrimSpace(planPath) != "" {
+		return planner.NewStaticPlanner(planPath, "topology.clab.yml", 180), nil
+	}
+	cfg, err := nexus.ConfigFromEnv()
+	if err != nil {
+		return nil, fmt.Errorf("nexus config error: %w", err)
+	}
+	return planner.New(nexus.NewClient(cfg)), nil
+}
+
+func loadSingleCase(raw []byte, caseID string) (corpus.Case, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(trimmed, "[") {
+		var list []corpus.Case
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return corpus.Case{}, err
+		}
+		if strings.TrimSpace(caseID) == "" {
+			return corpus.Case{}, fmt.Errorf("--case-id is required when --case is a JSON array")
+		}
+		for _, item := range list {
+			if item.ID == caseID || strings.HasPrefix(item.ID, caseID) {
+				return item, nil
+			}
+		}
+		return corpus.Case{}, fmt.Errorf("case %q not found in array", caseID)
+	}
+	var c corpus.Case
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return corpus.Case{}, err
+	}
+	return c, nil
 }
 
 func runSampleYAML(args []string) {

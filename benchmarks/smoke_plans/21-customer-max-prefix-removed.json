@@ -1,0 +1,50 @@
+{
+  "plan": {
+    "lab_file": "topology.clab.yml",
+    "timeout": 180,
+    "intent": {
+      "ticket_id": "CHG-21",
+      "summary": "Verify customer ce1 BGP neighbor safeguards against prefix flood",
+      "protected_flows": ["pe1-ce1 BGP session in steady state", "maximum-prefix safeguard blocks prefix flood from ce1"],
+      "desired_effects": [],
+      "ambiguities": ["Removing maximum-prefix leaves AS65000 exposed to customer route floods"],
+      "target_devices_hint": ["pe1", "ce1"]
+    },
+    "items": [
+      {
+        "id": "pe1-ce1-session",
+        "kind": "protection",
+        "description": "BGP session between pe1 and ce1 is established in steady state",
+        "check": {
+          "type": "bgp_session",
+          "name": "pe1 BGP session to ce1 is established",
+          "node": "pe1",
+          "neighbor": "10.0.1.2"
+        }
+      },
+      {
+        "id": "customer-prefix-flood-guard",
+        "kind": "protection",
+        "description": "Overflow routes injected from ce1 must not remain accepted in pe1 RIB",
+        "scenario": {
+          "name": "ce1 sends 200-prefix flood",
+          "inject_routes": {
+            "node": "ce1",
+            "count": 200,
+            "from": "10.100.16.0/24"
+          },
+          "checks": [
+            {
+              "type": "route",
+              "name": "pe1 does not accept overflow prefix 10.100.16.0/24",
+              "node": "pe1",
+              "prefix": "10.100.16.0/24",
+              "protocol": "bgp",
+              "present": false
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "plan": {
+    "lab_file": "topology.clab.yml",
+    "timeout": 180,
+    "intent": {
+      "ticket_id": "CHG-06",
+      "summary": "Customer ce1 advertises new allowed prefix 10.100.1.0/24",
+      "protected_flows": ["ce1-pe1 BGP session remains established", "existing customer traffic uninterrupted"],
+      "desired_effects": ["10.100.1.0/24 learned via BGP by up1 and peer1"],
+      "ambiguities": [],
+      "target_devices_hint": ["ce1", "pe1", "up1", "peer1"]
+    },
+    "items": [
+      {
+        "id": "pe1-ce1-session",
+        "kind": "protection",
+        "description": "BGP session between pe1 and ce1 stays established",
+        "check": {
+          "type": "bgp_session",
+          "name": "pe1 BGP session to ce1 is established",
+          "node": "pe1",
+          "neighbor": "10.0.1.2"
+        }
+      },
+      {
+        "id": "tautology-existing-prefix",
+        "kind": "desired_effect",
+        "description": "Deliberately redundant desired_effect check to verify baseline test-the-tests rejection",
+        "check": {
+          "type": "route",
+          "name": "up1 already has 10.100.0.0/24",
+          "node": "up1",
+          "prefix": "10.100.0.0/24",
+          "protocol": "bgp",
+          "present": true
+        }
+      },
+      {
+        "id": "up1-learns-new-customer-24",
+        "kind": "desired_effect",
+        "description": "up1 receives newly announced 10.100.1.0/24 via BGP",
+        "check": {
+          "type": "route",
+          "name": "up1 learns 10.100.1.0/24 via bgp",
+          "node": "up1",
+          "prefix": "10.100.1.0/24",
+          "protocol": "bgp",
+          "present": true
+        }
+      },
+      {
+        "id": "peer1-learns-new-customer-24",
+        "kind": "desired_effect",
+        "description": "peer1 receives newly announced 10.100.1.0/24 via BGP",
+        "check": {
+          "type": "route",
+          "name": "peer1 learns 10.100.1.0/24 via bgp",
+          "node": "peer1",
+          "prefix": "10.100.1.0/24",
+          "protocol": "bgp",
+          "present": true
+        }
+      }
+    ]
+  }
+}

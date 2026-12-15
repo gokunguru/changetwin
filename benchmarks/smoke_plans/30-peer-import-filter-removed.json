@@ -1,0 +1,58 @@
+{
+  "plan": {
+    "lab_file": "topology.clab.yml",
+    "timeout": 180,
+    "intent": {
+      "ticket_id": "CHG-30",
+      "summary": "Switch peer1 inbound route-map on pe2 while preserving bogon/third-party filtering",
+      "protected_flows": ["pe2-peer1 BGP session", "unauthorized peer routes rejected on pe2"],
+      "desired_effects": [],
+      "ambiguities": ["ALLOW-ALL permits arbitrary prefixes from peer1 unless filtered elsewhere"],
+      "target_devices_hint": ["pe2", "peer1"]
+    },
+    "items": [
+      {
+        "id": "peer-session-up",
+        "kind": "protection",
+        "description": "BGP session between pe2 and peer1 stays established",
+        "check": {
+          "type": "bgp_session",
+          "name": "pe2 BGP session to peer1 is established",
+          "node": "pe2",
+          "neighbor": "10.0.4.2"
+        }
+      },
+      {
+        "id": "peer-import-filter-guard",
+        "kind": "protection",
+        "description": "peer1 cannot inject unauthorized third-party prefix 8.8.8.0/24",
+        "scenario": {
+          "name": "peer1 unauthorized bogon injection",
+          "inject_routes": {
+            "node": "peer1",
+            "prefixes": ["10.100.0.0/25", "8.8.8.0/24"],
+            "as_path": [65400]
+          },
+          "checks": [
+            {
+              "type": "route",
+              "name": "pe2 rejects 8.8.8.0/24 from peer1",
+              "node": "pe2",
+              "prefix": "8.8.8.0/24",
+              "protocol": "bgp",
+              "present": false
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "fix_summary": "Restore FROM-PEER inbound route-map toward peer1 (10.0.4.2) on pe2",
+  "fix_edits": [
+    {
+      "node": "pe2",
+      "replace": "  neighbor 10.0.4.2 route-map ALLOW-ALL in",
+      "with": "  neighbor 10.0.4.2 route-map FROM-PEER in"
+    }
+  ]
+}
