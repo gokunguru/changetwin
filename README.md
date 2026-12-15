@@ -117,7 +117,7 @@ go run ./cmd/changetwin benchmark \
 
 - **Neutralized benchmark dataset**: `benchmarks/corpus_v1.json` freezes all 30 cases from `Netdryrun/corpus/cases` with spoiler words removed and opaque prompt IDs (`CHG-XX`).
 - **Pre-registered Netdryrun v1 baseline reference**: static `specs/intent.yml` scores `24/30` (catches `14/19` harmful changes, misses `18`, `21`, `23`, `30`, false-blocks `06`, and `12` is documented by Netdryrun maintainers as a safe no-op in FRR 10.4.1).
-- **Verified FRR lab execution**: `sample-yaml --preset 30` (with `inject_routes` bogon test on `pe2`) ran against live `containerlab` + FRR `10.4.1` (`PASSED: 2 passed, 0 failed`).
+- **Verified FRR lab smoke run (offline `StaticPlanner` on the 5 v1 failure cases)**: **`4/5` (80.0%)** in real `containerlab` + FRR `10.4.1` (`06` safe with 3/1 kept checks rejecting a tautology on baseline; `18`, `23`, `30` caught as unsafe; `21` showed `safe` on `corpus/base` because v1's `CUSTOMER-IN` prefix-list is `10.100.0.0/22 le 24`, so injecting `10.100.16.0/24` is already dropped by `CUSTOMER-IN` even without `maximum-prefix 100` — whereas `corpus/v2` widens `CUSTOMER-IN` for `I8`).
 - **Full 30-case live Fireworks Nexus benchmark (`raw` vs. `test-the-tests`)**: *pending Fireworks Nexus Pro pass activation*.
 
 ---

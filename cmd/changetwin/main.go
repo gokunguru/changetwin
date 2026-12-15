@@ -127,6 +127,7 @@ func runCase(args []string) {
 		netdryrun.NewRunner(netdryrun.OSExecutor{}),
 		pipeline.Config{
 			StrictTestTheTests: !*rawMode,
+			BatchBaseline:      true,
 			MaxFixAttempts:     *maxFix,
 		},
 	)
@@ -201,6 +202,7 @@ func runBenchmark(args []string) {
 		netdryrun.NewRunner(netdryrun.OSExecutor{}),
 		pipeline.Config{
 			StrictTestTheTests: !*rawMode,
+			BatchBaseline:      true,
 			MaxFixAttempts:     *maxFix,
 		},
 	)
@@ -212,6 +214,7 @@ func runBenchmark(args []string) {
 		OnlyIDs:         onlyMap,
 		Resume:          *resume,
 		OutJSONL:        *outPath,
+		Progress:        os.Stderr,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "benchmark failed: %v\n", err)

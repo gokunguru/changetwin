@@ -288,3 +288,75 @@ func TestOrchestrator_EscalatesAfterMaxAttemptsAndNoValidChecks(t *testing.T) {
 		t.Fatalf("expected OutcomeEscalateNoValidChecks, got %s", res2.Outcome)
 	}
 }
+
+func TestOrchestrator_BatchedBaselineRunsOnce(t *testing.T) {
+	base := setupFakeBaseDir(t)
+	pTrue := true
+
+	pl := &stubPlanner{
+		plan: planner.Plan{
+			LabFile: "topology.clab.yml",
+			Timeout: 180,
+			Items: []planner.PlannedCheck{
+				{
+					ID:   "protect-session",
+					Kind: schema.KindProtection,
+					Check: &schema.CheckSpec{
+						Type: "bgp_session", Name: "pe2-peer1", Node: "pe2", Neighbor: "10.0.4.2",
+					},
+				},
+				{
+					ID:   "desired-new-prefix",
+					Kind: schema.KindDesiredEffect,
+					Check: &schema.CheckSpec{
+						Type: "route", Name: "up1 learns 10.100.1.0/24", Node: "up1",
+						Prefix: "10.100.1.0/24", Protocol: "bgp", Present: &pTrue,
+					},
+				},
+				{
+					ID:   "tautology",
+					Kind: schema.KindDesiredEffect,
+					Check: &schema.CheckSpec{
+						Type: "route", Name: "up1 already has 10.100.0.0/24", Node: "up1",
+						Prefix: "10.100.0.0/24", Protocol: "bgp", Present: &pTrue,
+					},
+				},
+			},
+		},
+	}
+
+	runCalls := 0
+	rn := &stubRunner{
+		runFn: func(target, _ string) netdryrun.RunResult {
+			runCalls++
+			if strings.HasSuffix(target, "baseline-steady-batch.yml") {
+				return netdryrun.RunResult{
+					Verdict:  schema.VerdictFail,
+					ExitCode: 1,
+					Outcomes: []netdryrun.CheckOutcome{
+						{Status: "PASS", Check: "pe2-peer1"},
+						{Status: "FAIL", Check: "up1 learns 10.100.1.0/24"},
+						{Status: "PASS", Check: "up1 already has 10.100.0.0/24"},
+					},
+				}
+			}
+			return netdryrun.RunResult{Verdict: schema.VerdictPass, ExitCode: 0, Passed: 2}
+		},
+	}
+
+	orch := New(pl, rn, Config{StrictTestTheTests: true, BatchBaseline: true, MaxFixAttempts: 0})
+	res, err := orch.Run(context.Background(), Request{
+		BaseDir: base,
+		WorkDir: filepath.Join(t.TempDir(), "work-batch"),
+		Case:    corpus.Case{ID: "06-customer-adds-prefix", Ticket: "Add prefix"},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if runCalls != 2 {
+		t.Fatalf("expected exactly 2 runner.Run calls (1 batched baseline + 1 candidate), got %d", runCalls)
+	}
+	if res.Outcome != OutcomeReadyForApproval || len(res.KeptChecks) != 2 {
+		t.Fatalf("expected 2 kept checks and approval, got outcome=%s kept=%d", res.Outcome, len(res.KeptChecks))
+	}
+}

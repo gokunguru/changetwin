@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +67,7 @@ type Options struct {
 	OnlyIDs         map[string]bool
 	Resume          bool
 	OutJSONL        string
+	Progress        io.Writer
 }
 
 // LoadCases reads a JSON array of frozen CaseItem benchmarks.
@@ -137,16 +139,27 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 		outFile = f
 	}
 
-	records := make([]CaseRecord, 0, len(cases))
+	var selected []CaseItem
 	for _, c := range cases {
 		if len(opts.OnlyIDs) > 0 && !opts.OnlyIDs[c.ID] {
 			continue
 		}
+		selected = append(selected, c)
+	}
+
+	records := make([]CaseRecord, 0, len(selected))
+	for idx, c := range selected {
 		if prev, ok := existing[c.ID]; ok {
+			if opts.Progress != nil {
+				fmt.Fprintf(opts.Progress, "[%d/%d] %s (resumed: %s)\n", idx+1, len(selected), c.ID, prev.Predicted)
+			}
 			records = append(records, prev)
 			continue
 		}
 
+		if opts.Progress != nil {
+			fmt.Fprintf(opts.Progress, "[%d/%d] running %s...\n", idx+1, len(selected), c.ID)
+		}
 		start := time.Now()
 		res, err := runner.Run(ctx, pipeline.Request{
 			BaseDir:         opts.BaseDir,
@@ -181,6 +194,14 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 			rec.Error = res.EscalationNote
 		}
 		records = append(records, rec)
+		if opts.Progress != nil {
+			mark := "FAIL"
+			if rec.Correct {
+				mark = "PASS"
+			}
+			fmt.Fprintf(opts.Progress, "  -> %s (%s) [kept=%d rej=%d] in %.1fs\n",
+				rec.Predicted, mark, rec.KeptChecks, rec.RejectedChecks, rec.DurationSec)
+		}
 
 		if outFile != nil {
 			line, _ := json.Marshal(rec)

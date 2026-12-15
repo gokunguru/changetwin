@@ -46,6 +46,7 @@ type PlannerClient interface {
 // Config controls ChangeTwin validation strictness and remediation bounds.
 type Config struct {
 	StrictTestTheTests bool // Keep true in production; false enables raw ablation runs.
+	BatchBaseline      bool // Evaluate all validated steady-state baseline checks in one lab deploy.
 	MaxFixAttempts     int  // Bounded remediation loop (clamped to [0, 2]).
 	Timeout            int  // Netdryrun lab timeout in seconds.
 }
@@ -308,7 +309,20 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 	}
 
 	var anchor *schema.CheckSpec
+	if o.cfg.BatchBaseline && o.cfg.StrictTestTheTests {
+		steadyKept, steadyAudits, batchAnchor, err := o.filterSteadyStateBatch(ctx, baseWork, labFile, timeout, ordered)
+		if err != nil {
+			return nil, nil, err
+		}
+		kept = append(kept, steadyKept...)
+		audits = append(audits, steadyAudits...)
+		anchor = batchAnchor
+	}
+
 	for i, item := range ordered {
+		if item.Check != nil && o.cfg.BatchBaseline && o.cfg.StrictTestTheTests {
+			continue
+		}
 		if item.Scenario != nil && anchor == nil {
 			audits = append(audits, BaselineAudit{
 				Check:   item,
@@ -381,6 +395,140 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 	}
 
 	return kept, audits, nil
+}
+
+type validSteadyCandidate struct {
+	item      planner.PlannedCheck
+	cand      schema.CandidateCheck
+	specFile  string
+	batchName string
+}
+
+func (o *Orchestrator) filterSteadyStateBatch(ctx context.Context, baseWork, labFile string, timeout int, ordered []planner.PlannedCheck) ([]planner.PlannedCheck, []BaselineAudit, *schema.CheckSpec, error) {
+	var valid []validSteadyCandidate
+	var audits []BaselineAudit
+	usedNames := make(map[string]bool)
+
+	for i, item := range ordered {
+		if item.Check == nil {
+			continue
+		}
+		cand, _, err := item.ToCandidateWithAnchor(labFile, timeout, nil)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("candidate[%d] (%s): %w", i, item.ID, err)
+		}
+		specFile := filepath.Join(baseWork, fmt.Sprintf("baseline-candidate-%02d.yml", i))
+		if err := os.WriteFile(specFile, []byte(cand.YAMLBlock), 0o644); err != nil {
+			return nil, nil, nil, fmt.Errorf("write baseline spec %s: %w", specFile, err)
+		}
+		if err := o.runner.Validate(ctx, specFile); err != nil {
+			audits = append(audits, BaselineAudit{
+				Check:   item,
+				Verdict: schema.VerdictInconclusive,
+				Decision: filter.Decision{
+					CheckID: item.ID,
+					Keep:    false,
+					Reason:  fmt.Sprintf("netdryrun validate rejected syntax: %v", err),
+				},
+			})
+			continue
+		}
+
+		batchName := strings.TrimSpace(item.Check.Name)
+		if batchName == "" {
+			batchName = fmt.Sprintf("ct-%s", item.ID)
+		}
+		if usedNames[batchName] {
+			batchName = fmt.Sprintf("%s [%s]", batchName, item.ID)
+		}
+		usedNames[batchName] = true
+		valid = append(valid, validSteadyCandidate{
+			item:      item,
+			cand:      cand,
+			specFile:  specFile,
+			batchName: batchName,
+		})
+	}
+
+	if len(valid) == 0 {
+		return nil, audits, nil, nil
+	}
+
+	batchSpec := schema.Spec{
+		Lab:     labFile,
+		Timeout: timeout,
+		Checks:  make([]schema.CheckSpec, 0, len(valid)),
+	}
+	for _, v := range valid {
+		chk := *v.item.Check
+		chk.Name = v.batchName
+		batchSpec.Checks = append(batchSpec.Checks, chk)
+	}
+	batchYAML, err := netdryrun.RenderYAML(batchSpec)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("render batched baseline yaml: %w", err)
+	}
+	batchPath := filepath.Join(baseWork, "baseline-steady-batch.yml")
+	if err := os.WriteFile(batchPath, []byte(batchYAML), 0o644); err != nil {
+		return nil, nil, nil, fmt.Errorf("write batched baseline spec: %w", err)
+	}
+
+	outcomeByName := make(map[string]schema.Verdict, len(valid))
+	if err := o.runner.Validate(ctx, batchPath); err == nil {
+		res, err := o.runner.Run(ctx, batchPath)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("batched baseline run: %w", err)
+		}
+		for _, out := range res.Outcomes {
+			if out.Scenario == "" {
+				outcomeByName[out.Check] = outcomeStatusToVerdict(out.Status)
+			}
+		}
+	}
+
+	var kept []planner.PlannedCheck
+	var anchor *schema.CheckSpec
+	for _, v := range valid {
+		verdict, ok := outcomeByName[v.batchName]
+		if !ok {
+			// Fallback to isolated check run if Netdryrun omitted or altered the check line.
+			singleRes, err := o.runner.Run(ctx, v.specFile)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("baseline fallback run for %s: %w", v.item.ID, err)
+			}
+			verdict = singleRes.Verdict
+		}
+		decision := filter.EvaluateBaseline(filter.BaselineResult{
+			Check:           v.cand,
+			BaselineVerdict: verdict,
+		})
+		audits = append(audits, BaselineAudit{
+			Check:    v.item,
+			Verdict:  verdict,
+			Decision: decision,
+		})
+		if decision.Keep {
+			kept = append(kept, v.item)
+			if anchor == nil && v.item.Kind == schema.KindProtection {
+				c := *v.item.Check
+				anchor = &c
+			}
+		}
+	}
+	return kept, audits, anchor, nil
+}
+
+func outcomeStatusToVerdict(status string) schema.Verdict {
+	switch status {
+	case "PASS":
+		return schema.VerdictPass
+	case "FAIL":
+		return schema.VerdictFail
+	case "NOT_TESTED":
+		return schema.VerdictNotTested
+	default:
+		return schema.VerdictInconclusive
+	}
 }
 
 // FormatReportMarkdown builds a concise human-review handoff summary.
