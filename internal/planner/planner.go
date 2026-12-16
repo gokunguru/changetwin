@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/gokunguru/changetwin/internal/corpus"
@@ -246,8 +247,13 @@ func (p *Planner) ProposeConfigFixWithUsage(ctx context.Context, ticket, topolog
 	}
 	if len(nodeConfigs) > 0 {
 		b.WriteString("\nRELEVANT CONFIGS:\n")
-		for node, cfg := range nodeConfigs {
-			fmt.Fprintf(&b, "--- %s.conf ---\n%s\n", node, strings.TrimSpace(cfg))
+		nodes := make([]string, 0, len(nodeConfigs))
+		for node := range nodeConfigs {
+			nodes = append(nodes, node)
+		}
+		sort.Strings(nodes)
+		for _, node := range nodes {
+			fmt.Fprintf(&b, "--- %s.conf ---\n%s\n", node, strings.TrimSpace(nodeConfigs[node]))
 		}
 	}
 

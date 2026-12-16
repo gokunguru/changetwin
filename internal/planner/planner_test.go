@@ -179,13 +179,18 @@ func TestPlanner_ProposeConfigFix(t *testing.T) {
 		"pe2 -- peer1",
 		"- neighbor 10.0.4.2 route-map ALLOW-ALL in",
 		[]netdryrun.CheckOutcome{{Status: "FAIL", Check: "pe2 rejects 8.8.8.0/24", Reason: "present via bgp"}},
-		map[string]string{"pe2": "neighbor 10.0.4.2 route-map ALLOW-ALL in"},
+		map[string]string{"pe2": "neighbor 10.0.4.2 route-map ALLOW-ALL in", "ce1": "router bgp 65100"},
 	)
 	if err != nil {
 		t.Fatalf("ProposeConfigFix failed: %v", err)
 	}
 	if len(edits) != 1 || edits[0].Node != "pe2" || summary == "" {
 		t.Fatalf("unexpected edits: %+v summary=%q", edits, summary)
+	}
+	ce1Pos := strings.Index(fc.lastUser, "--- ce1.conf ---")
+	pe2Pos := strings.Index(fc.lastUser, "--- pe2.conf ---")
+	if ce1Pos < 0 || pe2Pos < 0 || ce1Pos > pe2Pos {
+		t.Fatalf("node configs are not sorted:\n%s", fc.lastUser)
 	}
 }
 
