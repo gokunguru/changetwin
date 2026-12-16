@@ -307,7 +307,7 @@ func normalizeCheckHold(check *schema.CheckSpec) {
 	case "route":
 		allowed = check.Present != nil && !*check.Present
 	case "bgp_route":
-		allowed = true
+		allowed = check.ASPath != "" || check.NextHop != ""
 	}
 	if !allowed {
 		check.Hold = 0
