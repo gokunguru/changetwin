@@ -82,19 +82,20 @@ type FixAttempt struct {
 
 // Result contains the full auditable trace of a ChangeTwin run.
 type Result struct {
-	CaseID          string                 `json:"case_id"`
-	Ticket          string                 `json:"ticket,omitempty"`
-	Outcome         Outcome                `json:"outcome"`
-	Safe            bool                   `json:"safe"`
-	Intent          schema.Intent          `json:"intent"`
-	BaselineAudits  []BaselineAudit        `json:"baseline_audits"`
-	KeptChecks      []planner.PlannedCheck `json:"kept_checks"`
-	ValidatedYAML   string                 `json:"validated_yaml"`
-	ValidatedSHA256 string                 `json:"validated_sha256,omitempty"`
-	CandidateResult netdryrun.RunResult    `json:"candidate_result"`
-	FixAttempts     []FixAttempt           `json:"fix_attempts,omitempty"`
-	NexusCalls      []schema.NexusUsage    `json:"nexus_calls,omitempty"`
-	EscalationNote  string                 `json:"escalation_note,omitempty"`
+	CaseID                 string                 `json:"case_id"`
+	Ticket                 string                 `json:"ticket,omitempty"`
+	Outcome                Outcome                `json:"outcome"`
+	Safe                   bool                   `json:"safe"`
+	Intent                 schema.Intent          `json:"intent"`
+	BaselineAudits         []BaselineAudit        `json:"baseline_audits"`
+	KeptChecks             []planner.PlannedCheck `json:"kept_checks"`
+	ValidatedYAML          string                 `json:"validated_yaml"`
+	ValidatedSHA256        string                 `json:"validated_sha256,omitempty"`
+	InitialCandidateResult netdryrun.RunResult    `json:"initial_candidate_result"`
+	CandidateResult        netdryrun.RunResult    `json:"candidate_result"`
+	FixAttempts            []FixAttempt           `json:"fix_attempts,omitempty"`
+	NexusCalls             []schema.NexusUsage    `json:"nexus_calls,omitempty"`
+	EscalationNote         string                 `json:"escalation_note,omitempty"`
 }
 
 // Orchestrator runs ChangeTwin end-to-end.
@@ -217,6 +218,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("run candidate checks: %w", err)
 	}
+	out.InitialCandidateResult = candRes
 	out.CandidateResult = candRes
 
 	switch candRes.Verdict {
@@ -633,9 +635,16 @@ func FormatReportMarkdown(res Result) string {
 	}
 
 	if res.ValidatedYAML != "" {
-		fmt.Fprintf(&b, "\n## Candidate Lab Result (exit %d)\n", res.CandidateResult.ExitCode)
-		fmt.Fprintf(&b, "- Passed: %d, Failed: %d\n", res.CandidateResult.Passed, res.CandidateResult.Failed)
-		for _, f := range res.CandidateResult.Failures {
+		initial := res.CandidateResult
+		if len(res.FixAttempts) > 0 {
+			initial = res.InitialCandidateResult
+			fmt.Fprintf(&b, "\n## Initial Candidate Lab Result (exit %d)\n", initial.ExitCode)
+			fmt.Fprintf(&b, "- Passed: %d, Failed: %d\n", initial.Passed, initial.Failed)
+		} else {
+			fmt.Fprintf(&b, "\n## Candidate Lab Result (exit %d)\n", initial.ExitCode)
+			fmt.Fprintf(&b, "- Passed: %d, Failed: %d\n", initial.Passed, initial.Failed)
+		}
+		for _, f := range initial.Failures {
 			fmt.Fprintf(&b, "- **Failure**: `%s` -- %s\n", f.Check, f.Reason)
 		}
 	}

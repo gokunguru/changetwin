@@ -221,6 +221,9 @@ func TestOrchestrator_BoundedRemediationFixesOnAttempt1(t *testing.T) {
 	if res.Outcome != OutcomeFixedReadyForApproval || !res.Safe || len(res.FixAttempts) != 1 {
 		t.Fatalf("expected fixed on attempt 1, got outcome=%s safe=%v attempts=%d", res.Outcome, res.Safe, len(res.FixAttempts))
 	}
+	if res.InitialCandidateResult.ExitCode != 1 || res.CandidateResult.ExitCode != 0 || len(res.ValidatedSHA256) != 64 {
+		t.Fatalf("initial/final audit missing: initial=%d final=%d hash=%q", res.InitialCandidateResult.ExitCode, res.CandidateResult.ExitCode, res.ValidatedSHA256)
+	}
 }
 
 func TestOrchestrator_EscalatesAfterMaxAttemptsAndNoValidChecks(t *testing.T) {

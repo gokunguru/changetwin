@@ -89,6 +89,8 @@ func runPingNexus() {
 		resolved = "not reported"
 	}
 	fmt.Printf("Nexus reply (requested=%s resolved=%s): %s\n", cfg.Model, resolved, out)
+	fmt.Printf("Nexus usage: prompt=%d completion=%d cached=%d total=%d tokens\n",
+		usage.PromptTokens, usage.CompletionTokens, usage.CachedTokens, usage.TotalTokens)
 }
 
 func runCase(args []string) {

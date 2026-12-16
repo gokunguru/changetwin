@@ -84,6 +84,16 @@ set -a && source .env && set +a
 go run ./cmd/changetwin check-env
 go run ./cmd/changetwin ping-nexus
 
+# One case with an XSS-safe, self-contained HTML human-review card:
+go run ./cmd/changetwin run-case \
+  --base ~/workspace/Netdryrun/corpus/base \
+  --case benchmarks/corpus_v1.json --case-id 06 \
+  --plan benchmarks/smoke_plans/06-customer-adds-prefix.json \
+  --html /tmp/changetwin-review.html
+
+# Demo workflow (environment + Nexus + safe and remediated unsafe cases):
+./scripts/demo.sh
+
 # Resumable 30-case ablation: raw vs. ChangeTwin (+ test-the-tests)
 go run ./cmd/changetwin benchmark \
   --base ~/workspace/Netdryrun/corpus/base \
@@ -99,6 +109,8 @@ go run ./cmd/changetwin benchmark \
 ---
 
 ## Repository Layout
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the pipeline diagram, baseline truth table, and SHA-256 remediation guard.
 
 - `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `benchmark`, `sample-yaml`)
 - `internal/schema/` — `Intent`, `CandidateCheck`, `Verdict`, Netdryrun v0.4.3 YAML/JSON models
