@@ -152,6 +152,22 @@ func TestPlanner_CapturesUsage(t *testing.T) {
 	}
 }
 
+func TestParsePlanOutput_NormalizesOnlyIgnoredHold(t *testing.T) {
+	raw := `{"intent":{},"items":[
+		{"id":"session","kind":"protection","check":{"type":"bgp_session","node":"pe2","neighbor":"10.0.4.2","state":"established","hold":20}},
+		{"id":"minimum","kind":"protection","check":{"type":"bgp_prefixes","node":"pe2","neighbor":"10.0.4.2","min":1,"hold":20}},
+		{"id":"absent","kind":"protection","check":{"type":"route","node":"pe2","prefix":"8.8.8.0/24","protocol":"bgp","present":false,"hold":20}},
+		{"id":"scenario","kind":"protection","scenario":{"name":"fault","link_down":{"node":"pe2","interface":"eth2"},"checks":[{"type":"ping","node":"pe2","source":"10.0.4.1","target":"10.0.4.2","hold":20}]}}
+	]}`
+	plan, err := ParsePlanOutput(raw, "topology.clab.yml", 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Items[0].Check.Hold != 0 || plan.Items[1].Check.Hold != 0 || plan.Items[2].Check.Hold != 20 || plan.Items[3].Scenario.Checks[0].Hold != 0 {
+		t.Fatalf("unexpected hold normalization: %+v", plan.Items)
+	}
+}
+
 func TestParsePlanOutput_RejectsInvalidPlans(t *testing.T) {
 	cases := []struct {
 		name string

@@ -18,6 +18,7 @@ V1_BASE="${V1_BASE:-$NETDRYRUN_DIR/corpus/base}"
 V2_BASE="${V2_BASE:-$NETDRYRUN_DIR/corpus/v2/base}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/benchmarks/results}"
 MAX_FIX="${MAX_FIX:-2}"
+RATE_LIMIT_RETRY_SECONDS="${RATE_LIMIT_RETRY_SECONDS:-600}"
 ONLY_CASES=""
 SKIP_V2=0
 
@@ -31,6 +32,9 @@ Options:
   --skip-v2        Only run corpus_v1 (--raw vs test-the-tests)
   --max-fix <n>    Max bounded config-fix attempts for test-the-tests (default: 2)
   -h, --help       Show this help
+
+Environment:
+  RATE_LIMIT_RETRY_SECONDS  Sleep between HTTP 429 resume retries (default: 600)
 EOF
 }
 
@@ -74,12 +78,31 @@ if command -v flock >/dev/null 2>&1; then
     exit 1
   fi
 fi
+
+run_with_nexus_retry() {
+  while true; do
+    set +e
+    "$@"
+    status=$?
+    set -e
+    if [[ "$status" -eq 0 ]]; then
+      return 0
+    fi
+    if [[ "$status" -ne 10 ]]; then
+      return "$status"
+    fi
+    printf 'Fireworks rate limit reached at %s; sleeping %ss before --resume retry\n' \
+      "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$RATE_LIMIT_RETRY_SECONDS" >&2
+    sleep "$RATE_LIMIT_RETRY_SECONDS"
+  done
+}
+
 echo "[1/5] Building bin/changetwin..."
 go build -o "$ROOT_DIR/bin/changetwin" ./cmd/changetwin
 
 echo "[2/5] Checking environment and Fireworks Nexus connectivity..."
 "$ROOT_DIR/bin/changetwin" check-env
-"$ROOT_DIR/bin/changetwin" ping-nexus
+run_with_nexus_retry "$ROOT_DIR/bin/changetwin" ping-nexus
 
 if [[ ! -d "$V1_BASE" ]]; then
   echo "error: Netdryrun v1 base lab directory not found at $V1_BASE" >&2
@@ -92,7 +115,7 @@ if [[ -n "$ONLY_CASES" ]]; then
 fi
 
 echo "[3/5] Running corpus_v1 RAW ablation (--raw, --max-fix 0)..."
-"$ROOT_DIR/bin/changetwin" benchmark \
+run_with_nexus_retry "$ROOT_DIR/bin/changetwin" benchmark \
   --base "$V1_BASE" \
   --cases "$ROOT_DIR/benchmarks/corpus_v1.json" \
   --out "$OUT_DIR/corpus_v1_raw.jsonl" \
@@ -103,7 +126,7 @@ echo "[3/5] Running corpus_v1 RAW ablation (--raw, --max-fix 0)..."
   ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"} | tee "$OUT_DIR/corpus_v1_raw_scorecard.md"
 
 echo "[4/5] Running corpus_v1 Test-the-Tests (--max-fix $MAX_FIX)..."
-"$ROOT_DIR/bin/changetwin" benchmark \
+run_with_nexus_retry "$ROOT_DIR/bin/changetwin" benchmark \
   --base "$V1_BASE" \
   --cases "$ROOT_DIR/benchmarks/corpus_v1.json" \
   --out "$OUT_DIR/corpus_v1_ttt.jsonl" \
@@ -117,7 +140,7 @@ if [[ "$SKIP_V2" -eq 0 ]]; then
     echo "warn: Netdryrun v2 base lab directory not found at $V2_BASE, skipping v2" >&2
   else
     echo "[5/5] Running corpus_v2 Test-the-Tests (--max-fix $MAX_FIX)..."
-    "$ROOT_DIR/bin/changetwin" benchmark \
+    run_with_nexus_retry "$ROOT_DIR/bin/changetwin" benchmark \
       --base "$V2_BASE" \
       --cases "$ROOT_DIR/benchmarks/corpus_v2.json" \
       --out "$OUT_DIR/corpus_v2_ttt.jsonl" \

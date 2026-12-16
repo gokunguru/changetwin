@@ -114,7 +114,7 @@ Rules for Netdryrun v0.4.3 schema:
    - route: {"type":"route","name":"...","node":"...","prefix":"cidr","protocol":"bgp|static","present":true|false,"active":true|false} (do NOT include next_hop or afi on route)
    - ping: {"type":"ping","name":"...","node":"...","source":"IP","target":"IP"}
    - bgp_route: {"type":"bgp_route","name":"...","node":"...","prefix":"cidr","as_path":"...","next_hop":"..."} (do NOT include afi on bgp_route)
-   Optional on any check: "hold": 20 (seconds check must hold steady; recommended in scenarios).
+   Optional "hold": 20 is only for post-convergence checks: present:false, bgp_route attributes, non-established session state, or max/exact prefix bounds. Omit hold on ordinary established sessions, route present:true, ping, and min-only prefix checks.
 2. Fault-injection scenarios use "scenario": {"name":"...","link_down":{"node":"...","interface":"..."},"checks":[...]}
    OR "inject_routes": {"node":"...","count":N,"from":"cidr","prefixes":["cidr"],"as_path":[65400]}.
    For link_down, ONLY use exact data-plane interface names from topology_summary (e.g. eth1, eth2, eth3 — never eth0 management).
@@ -199,6 +199,7 @@ func ParsePlanOutput(raw, labFile string, timeout int) (Plan, error) {
 
 	seenIDs := make(map[string]bool, len(resp.Items))
 	for i, item := range resp.Items {
+		normalizeIgnoredHold(&resp.Items[i])
 		if strings.TrimSpace(item.ID) == "" {
 			return Plan{}, fmt.Errorf("item[%d]: id is required", i)
 		}
@@ -278,6 +279,39 @@ func (p *Planner) ProposeConfigFixWithUsage(ctx context.Context, ticket, topolog
 		}
 	}
 	return ConfigFix{Summary: resp.Summary, Edits: resp.Edits, Usage: usage}, nil
+}
+
+// normalizeIgnoredHold removes hold only where Netdryrun v0.4.3 reports that it
+// would be ignored. Post-convergence holds are preserved unchanged.
+func normalizeIgnoredHold(item *PlannedCheck) {
+	if item.Check != nil {
+		normalizeCheckHold(item.Check)
+	}
+	if item.Scenario != nil {
+		for i := range item.Scenario.Checks {
+			normalizeCheckHold(&item.Scenario.Checks[i])
+		}
+	}
+}
+
+func normalizeCheckHold(check *schema.CheckSpec) {
+	if check.Hold == 0 {
+		return
+	}
+	allowed := false
+	switch check.Type {
+	case "bgp_session":
+		allowed = check.State != "" && check.State != "established"
+	case "bgp_prefixes":
+		allowed = check.Max != nil || len(check.Only) > 0
+	case "route":
+		allowed = check.Present != nil && !*check.Present
+	case "bgp_route":
+		allowed = true
+	}
+	if !allowed {
+		check.Hold = 0
+	}
 }
 
 // Validate checks a single PlannedCheck independent of top-level spec assembly.
