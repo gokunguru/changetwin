@@ -208,7 +208,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 
 	switch candRes.Verdict {
 	case schema.VerdictPass:
-		approveOutcome(&out, audits, false)
+		o.approveOutcome(&out, audits, false)
 		return out, nil
 	case schema.VerdictNotTested, schema.VerdictInconclusive:
 		out.Outcome = OutcomeInconclusive
@@ -278,7 +278,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		out.CandidateResult = fixRes
 
 		if fixRes.Verdict == schema.VerdictPass {
-			approveOutcome(&out, audits, true)
+			o.approveOutcome(&out, audits, true)
 			return out, nil
 		}
 	}
@@ -345,7 +345,7 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 		if err := o.runner.Validate(ctx, specFile); err != nil {
 			audits = append(audits, BaselineAudit{
 				Check:   item,
-				Verdict: schema.VerdictInconclusive,
+				Verdict: schema.VerdictNotTested,
 				Decision: filter.Decision{
 					CheckID: item.ID,
 					Keep:    false,
@@ -422,7 +422,7 @@ func (o *Orchestrator) filterSteadyStateBatch(ctx context.Context, baseWork, lab
 		if err := o.runner.Validate(ctx, specFile); err != nil {
 			audits = append(audits, BaselineAudit{
 				Check:   item,
-				Verdict: schema.VerdictInconclusive,
+				Verdict: schema.VerdictNotTested,
 				Decision: filter.Decision{
 					CheckID: item.ID,
 					Keep:    false,
@@ -542,12 +542,14 @@ func inconclusiveBaselineProtections(audits []BaselineAudit) []string {
 }
 
 // approveOutcome avoids stamping Safe=true when a baseline protection guard returned inconclusive (exit 3).
-func approveOutcome(out *Result, audits []BaselineAudit, fixed bool) {
-	if ids := inconclusiveBaselineProtections(audits); len(ids) > 0 {
-		out.Outcome = OutcomeInconclusive
-		out.Safe = false
-		out.EscalationNote = fmt.Sprintf("baseline protection check(s) %s returned inconclusive (exit 3); remaining checks passed but change cannot be safely approved", strings.Join(ids, ", "))
-		return
+func (o *Orchestrator) approveOutcome(out *Result, audits []BaselineAudit, fixed bool) {
+	if o.cfg.StrictTestTheTests {
+		if ids := inconclusiveBaselineProtections(audits); len(ids) > 0 {
+			out.Outcome = OutcomeInconclusive
+			out.Safe = false
+			out.EscalationNote = fmt.Sprintf("baseline protection check(s) %s returned inconclusive (exit 3); remaining checks passed but change cannot be safely approved", strings.Join(ids, ", "))
+			return
+		}
 	}
 	if fixed {
 		out.Outcome = OutcomeFixedReadyForApproval

@@ -19,7 +19,7 @@ import (
 	"github.com/gokunguru/changetwin/internal/schema"
 )
 
-const defaultCorpusTopo = "ce1 (AS65100, 10.0.1.2) -- pe1 (AS65000, 10.0.1.1/10.0.2.1/10.0.3.1); pe1 -- up1 (AS65200, 10.0.2.2); pe1 ==iBGP== pe2 (AS65000, 10.0.3.2/10.0.4.1); pe2 -- peer1 (AS65300, 10.0.4.2)"
+const defaultCorpusTopo = "ce1:eth1 (AS65100, 10.0.1.2) -- pe1:eth1 (AS65000, 10.0.1.1); pe1:eth2 (10.0.2.1) -- up1:eth1 (AS65200, 10.0.2.2); pe1:eth3 (10.0.3.1) ==iBGP== pe2:eth1 (AS65000, 10.0.3.2); pe2:eth2 (10.0.4.1) -- peer1:eth1 (AS65300, 10.0.4.2). Use eth1/eth2/eth3 for link_down; never eth0."
 
 func main() {
 	if len(os.Args) < 2 {

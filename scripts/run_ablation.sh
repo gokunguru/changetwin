@@ -66,6 +66,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 mkdir -p "$OUT_DIR" "$ROOT_DIR/bin"
+LOCK_FILE="/tmp/changetwin-ablation.lock"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    echo "error: another ChangeTwin benchmark is already running on this host (check: tmux attach -t bench)" >&2
+    exit 1
+  fi
+fi
 echo "[1/5] Building bin/changetwin..."
 go build -o "$ROOT_DIR/bin/changetwin" ./cmd/changetwin
 

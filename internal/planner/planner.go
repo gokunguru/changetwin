@@ -97,12 +97,13 @@ Rules for Netdryrun v0.4.3 schema:
 1. Supported check types in "check" (steady state) or inside "scenario.checks":
    - bgp_session: {"type":"bgp_session","name":"...","node":"...","neighbor":"IP","state":"established|down|active"}
    - bgp_prefixes: {"type":"bgp_prefixes","name":"...","node":"...","neighbor":"IP","afi":"ipv4-unicast","min":N,"max":N,"only":["cidr"]}
-   - route: {"type":"route","name":"...","node":"...","prefix":"cidr","protocol":"bgp","present":true|false,"active":true|false,"next_hop":"..."}
+   - route: {"type":"route","name":"...","node":"...","prefix":"cidr","protocol":"bgp|static","present":true|false,"active":true|false} (do NOT include next_hop or afi on route)
    - ping: {"type":"ping","name":"...","node":"...","source":"IP","target":"IP"}
-   - bgp_route: {"type":"bgp_route","name":"...","node":"...","prefix":"cidr","afi":"ipv4-unicast","as_path":"...","next_hop":"..."}
+   - bgp_route: {"type":"bgp_route","name":"...","node":"...","prefix":"cidr","as_path":"...","next_hop":"..."} (do NOT include afi on bgp_route)
    Optional on any check: "hold": 20 (seconds check must hold steady; recommended in scenarios).
 2. Fault-injection scenarios use "scenario": {"name":"...","link_down":{"node":"...","interface":"..."},"checks":[...]}
    OR "inject_routes": {"node":"...","count":N,"from":"cidr","prefixes":["cidr"],"as_path":[65400]}.
+   For link_down, ONLY use exact data-plane interface names from topology_summary (e.g. eth1, eth2, eth3 — never eth0 management).
    When testing missing import filters or max-prefix safeguards via inject_routes, assert unauthorized prefixes stay absent ("route" with "present":false).
 3. Classify invariants that must hold BEFORE and AFTER the change as "protection".
    Classify newly requested outcomes (e.g. a newly announced customer prefix or loosened policy) as "desired_effect".
