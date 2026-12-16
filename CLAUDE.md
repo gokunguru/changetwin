@@ -56,7 +56,7 @@ Reference labs and corpus are cloned on the lab host at `~/workspace/Netdryrun/`
 - **Benchmark fairness rule:** Freeze realistic tickets per case before running the benchmark; never leak `expected: safe|unsafe` or `rationale` bug labels into the ticket text.
 
 ## 6. Repo Layout & Dev Commands
-- `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `sample-yaml`)
+- `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `benchmark`, `sample-yaml`)
 - `internal/schema/` — `Intent`, `CandidateCheck`, `Verdict`, JSON/YAML Netdryrun v0.4.3 structs
 - `internal/filter/` — Deterministic `"test-the-tests"` baseline filter & loop policy guardrails (`ValidateConfigPatch`)
 - `internal/nexus/` — OpenAI-compatible client targeting `https://api.fireworks.ai/inference/v1` (`model="auto"` / Open-Weights)
@@ -64,6 +64,6 @@ Reference labs and corpus are cloned on the lab host at `~/workspace/Netdryrun/`
 - `internal/corpus/` — Base lab cloning, case config edits (`replace`/`append`), and unified diff formatter
 - `internal/planner/` — Compact ticket/diff/topology prompt builder, strict JSON parser, and bounded config-fix prompter
 - `internal/pipeline/` — End-to-end ChangeTwin orchestrator with SHA-256 check-immutability enforcement and Markdown audit reports
-- `internal/benchmark/` — Resumable corpus runner, confusion-matrix scorer, and Markdown scorecard generator (`scripts/export_corpus.py` freezes neutral tickets)
+- `internal/benchmark/` — Resumable corpus runner, confusion-matrix scorer, and Markdown scorecard generator (`scripts/export_corpus.py` freezes neutral tickets; `scripts/run_ablation.sh` runs `--raw` vs `"test-the-tests"` across `corpus_v1.json` and `corpus_v2.json`)
 - Run checks after every edit: `go test -count=1 -v ./... && go vet ./...`
 - MVP cut priority if time runs short: cut bounded fix loop first, then partial corpus size—**never** cut the deterministic `"test-the-tests"` baseline filter.
