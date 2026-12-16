@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gokunguru/changetwin/internal/filter"
 	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/pipeline"
 	"github.com/gokunguru/changetwin/internal/planner"
@@ -50,7 +51,7 @@ func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
 				Outcome:        pipeline.OutcomeFixedReadyForApproval,
 				Safe:           true,
 				KeptChecks:     []planner.PlannedCheck{{ID: "k1"}, {ID: "k2"}},
-				BaselineAudits: []pipeline.BaselineAudit{{}, {}, {}},
+				BaselineAudits: []pipeline.BaselineAudit{{}, {}, {Decision: filter.Decision{Reason: "netdryrun validate rejected syntax: test"}}},
 				NexusCalls: []schema.NexusUsage{
 					{ResolvedModel: "model-a", PromptTokens: 100, CompletionTokens: 20, CachedTokens: 50, TotalTokens: 120},
 					{ResolvedModel: "model-a", PromptTokens: 40, CompletionTokens: 10, CachedTokens: 20, TotalTokens: 50},
@@ -75,6 +76,9 @@ func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
 	}
 	if sum.NexusCalls != 2 || sum.PromptTokens != 140 || sum.CompletionTokens != 30 || sum.CachedTokens != 70 || sum.TotalTokens != 170 {
 		t.Fatalf("unexpected Nexus summary: %+v", sum)
+	}
+	if sum.SyntaxRejectedChecks != 1 {
+		t.Fatalf("expected one syntax rejection, got %+v", sum)
 	}
 	if data, err := os.ReadFile(filepath.Join(workRoot, "30-peer-import-filter-removed", "result.json")); err != nil || !strings.Contains(string(data), "model-a") {
 		t.Fatalf("expected full result artifact with telemetry, data=%s err=%v", data, err)

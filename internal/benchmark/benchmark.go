@@ -29,42 +29,44 @@ type CaseItem struct {
 
 // CaseRecord captures the scored outcome for one benchmark case.
 type CaseRecord struct {
-	ID               string           `json:"id"`
-	Category         string           `json:"category,omitempty"`
-	Expected         string           `json:"expected"`
-	Predicted        string           `json:"predicted"` // "safe", "unsafe", or "error"
-	Correct          bool             `json:"correct"`
-	Remediated       bool             `json:"remediated,omitempty"`
-	Outcome          pipeline.Outcome `json:"outcome"`
-	KeptChecks       int              `json:"kept_checks"`
-	RejectedChecks   int              `json:"rejected_checks"`
-	DurationSec      float64          `json:"duration_sec"`
-	NexusCalls       int              `json:"nexus_calls,omitempty"`
-	ResolvedModels   []string         `json:"resolved_models,omitempty"`
-	PromptTokens     int              `json:"prompt_tokens,omitempty"`
-	CompletionTokens int              `json:"completion_tokens,omitempty"`
-	CachedTokens     int              `json:"cached_tokens,omitempty"`
-	TotalTokens      int              `json:"total_tokens,omitempty"`
-	Error            string           `json:"error,omitempty"`
+	ID                   string           `json:"id"`
+	Category             string           `json:"category,omitempty"`
+	Expected             string           `json:"expected"`
+	Predicted            string           `json:"predicted"` // "safe", "unsafe", or "error"
+	Correct              bool             `json:"correct"`
+	Remediated           bool             `json:"remediated,omitempty"`
+	Outcome              pipeline.Outcome `json:"outcome"`
+	KeptChecks           int              `json:"kept_checks"`
+	RejectedChecks       int              `json:"rejected_checks"`
+	SyntaxRejectedChecks int              `json:"syntax_rejected_checks,omitempty"`
+	DurationSec          float64          `json:"duration_sec"`
+	NexusCalls           int              `json:"nexus_calls,omitempty"`
+	ResolvedModels       []string         `json:"resolved_models,omitempty"`
+	PromptTokens         int              `json:"prompt_tokens,omitempty"`
+	CompletionTokens     int              `json:"completion_tokens,omitempty"`
+	CachedTokens         int              `json:"cached_tokens,omitempty"`
+	TotalTokens          int              `json:"total_tokens,omitempty"`
+	Error                string           `json:"error,omitempty"`
 }
 
 // Summary aggregates benchmark accuracy and confusion-matrix counts.
 type Summary struct {
-	Total               int      `json:"total"`
-	Correct             int      `json:"correct"`
-	AccuracyPct         float64  `json:"accuracy_pct"`
-	TrueSafe            int      `json:"true_safe"`
-	FalseBlocked        int      `json:"false_blocked"`
-	CaughtUnsafe        int      `json:"caught_unsafe"`
-	MissedUnsafe        int      `json:"missed_unsafe"`
-	InconclusiveOrError int      `json:"inconclusive_or_error"`
-	RemediatedCount     int      `json:"remediated_count"`
-	NexusCalls          int      `json:"nexus_calls,omitempty"`
-	PromptTokens        int      `json:"prompt_tokens,omitempty"`
-	CompletionTokens    int      `json:"completion_tokens,omitempty"`
-	CachedTokens        int      `json:"cached_tokens,omitempty"`
-	TotalTokens         int      `json:"total_tokens,omitempty"`
-	ResolvedModels      []string `json:"resolved_models,omitempty"`
+	Total                int      `json:"total"`
+	Correct              int      `json:"correct"`
+	AccuracyPct          float64  `json:"accuracy_pct"`
+	TrueSafe             int      `json:"true_safe"`
+	FalseBlocked         int      `json:"false_blocked"`
+	CaughtUnsafe         int      `json:"caught_unsafe"`
+	MissedUnsafe         int      `json:"missed_unsafe"`
+	InconclusiveOrError  int      `json:"inconclusive_or_error"`
+	RemediatedCount      int      `json:"remediated_count"`
+	SyntaxRejectedChecks int      `json:"syntax_rejected_checks,omitempty"`
+	NexusCalls           int      `json:"nexus_calls,omitempty"`
+	PromptTokens         int      `json:"prompt_tokens,omitempty"`
+	CompletionTokens     int      `json:"completion_tokens,omitempty"`
+	CachedTokens         int      `json:"cached_tokens,omitempty"`
+	TotalTokens          int      `json:"total_tokens,omitempty"`
+	ResolvedModels       []string `json:"resolved_models,omitempty"`
 }
 
 // PipelineRunner abstracts pipeline execution for deterministic unit tests.
@@ -217,6 +219,11 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 			rec.Remediated = res.Outcome == pipeline.OutcomeFixedReadyForApproval
 			rec.KeptChecks = len(res.KeptChecks)
 			rec.RejectedChecks = len(res.BaselineAudits) - len(res.KeptChecks)
+			for _, audit := range res.BaselineAudits {
+				if strings.Contains(audit.Decision.Reason, "netdryrun validate rejected syntax") {
+					rec.SyntaxRejectedChecks++
+				}
+			}
 			usage, models := pipeline.AggregateNexusUsage(res.NexusCalls)
 			rec.NexusCalls = len(res.NexusCalls)
 			rec.ResolvedModels = models
@@ -253,6 +260,7 @@ func Summarize(records []CaseRecord) Summary {
 	seenModels := make(map[string]bool)
 	for _, r := range records {
 		s.NexusCalls += r.NexusCalls
+		s.SyntaxRejectedChecks += r.SyntaxRejectedChecks
 		s.PromptTokens += r.PromptTokens
 		s.CompletionTokens += r.CompletionTokens
 		s.CachedTokens += r.CachedTokens
@@ -296,6 +304,7 @@ func FormatScorecardMarkdown(title string, s Summary, records []CaseRecord) stri
 	fmt.Fprintf(&b, "- **Harmful changes caught**: %d (missed: %d)\n", s.CaughtUnsafe, s.MissedUnsafe)
 	fmt.Fprintf(&b, "- **Safe changes approved**: %d (false-blocked: %d)\n", s.TrueSafe, s.FalseBlocked)
 	fmt.Fprintf(&b, "- **Inconclusive / Error**: %d\n", s.InconclusiveOrError)
+	fmt.Fprintf(&b, "- **Candidate checks rejected by netdryrun validate**: %d\n", s.SyntaxRejectedChecks)
 	if s.RemediatedCount > 0 {
 		fmt.Fprintf(&b, "- **Caught & auto-remediated within 2 attempts**: %d\n", s.RemediatedCount)
 	}
