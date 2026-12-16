@@ -14,6 +14,7 @@ import (
 	"github.com/gokunguru/changetwin/internal/corpus"
 	"github.com/gokunguru/changetwin/internal/filter"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
+	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
 )
@@ -256,6 +257,9 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 			out.NexusCalls = append(out.NexusCalls, *fix.Usage)
 		}
 		if err != nil {
+			if nexus.IsRateLimit(err) {
+				return out, fmt.Errorf("fix attempt %d rate limited: %w", attempt, err)
+			}
 			out.Outcome = OutcomeEscalateHumanReview
 			out.Safe = false
 			out.EscalationNote = fmt.Sprintf("fix attempt %d could not propose patch: %v", attempt, err)

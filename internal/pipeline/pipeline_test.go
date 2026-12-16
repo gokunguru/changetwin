@@ -11,6 +11,7 @@ import (
 	"github.com/gokunguru/changetwin/internal/corpus"
 	"github.com/gokunguru/changetwin/internal/filter"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
+	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
 )
@@ -225,6 +226,31 @@ func TestOrchestrator_BoundedRemediationFixesOnAttempt1(t *testing.T) {
 	}
 	if res.InitialCandidateResult.ExitCode != 1 || res.CandidateResult.ExitCode != 0 || len(res.ValidatedSHA256) != 64 {
 		t.Fatalf("initial/final audit missing: initial=%d final=%d hash=%q", res.InitialCandidateResult.ExitCode, res.CandidateResult.ExitCode, res.ValidatedSHA256)
+	}
+}
+
+func TestOrchestrator_RateLimitDuringFixReturnsError(t *testing.T) {
+	pFalse := false
+	pl := &stubPlanner{
+		plan: planner.Plan{LabFile: "topology.clab.yml", Timeout: 180, Items: []planner.PlannedCheck{{
+			ID: "guard", Kind: schema.KindProtection,
+			Check: &schema.CheckSpec{Type: "route", Name: "guard", Node: "pe2", Prefix: "8.8.8.0/24", Protocol: "bgp", Present: &pFalse},
+		}}},
+		fixFunc: func(_ int) ([]corpus.Edit, string, error) {
+			return nil, "", &nexus.APIError{StatusCode: 429, Message: "limited"}
+		},
+	}
+	rn := &stubRunner{runFn: func(target, _ string) netdryrun.RunResult {
+		if strings.Contains(target, "baseline-candidate-") {
+			return netdryrun.RunResult{Verdict: schema.VerdictPass, ExitCode: 0, Passed: 1}
+		}
+		return netdryrun.RunResult{Verdict: schema.VerdictFail, ExitCode: 1, Failed: 1}
+	}}
+	res, err := New(pl, rn, Config{StrictTestTheTests: true, MaxFixAttempts: 2}).Run(context.Background(), Request{
+		BaseDir: setupFakeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "work"), Case: corpus.Case{ID: "limited"},
+	})
+	if !nexus.IsRateLimit(err) || res.Outcome == OutcomeFixedReadyForApproval {
+		t.Fatalf("rate limit became a verdict: res=%+v err=%v", res, err)
 	}
 }
 
