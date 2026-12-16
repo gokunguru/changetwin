@@ -79,12 +79,16 @@ func runPingNexus() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	out, err := client.Complete(ctx, "Reply strictly with one word.", "Say pong.")
+	out, usage, err := client.CompleteWithUsage(ctx, "Reply strictly with one word.", "Say pong.")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nexus ping failed: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Nexus reply (%s): %s\n", cfg.Model, out)
+	resolved := usage.ResolvedModel
+	if resolved == "" {
+		resolved = "not reported"
+	}
+	fmt.Printf("Nexus reply (requested=%s resolved=%s): %s\n", cfg.Model, resolved, out)
 }
 
 func runCase(args []string) {
@@ -97,6 +101,7 @@ func runCase(args []string) {
 	rawMode := fs.Bool("raw", false, "Disable baseline test-the-tests filter (ablation mode)")
 	maxFix := fs.Int("max-fix", 2, "Maximum bounded config-fix attempts (0-2)")
 	planFile := fs.String("plan", "", "Optional static plan JSON file (runs offline without Nexus API)")
+	htmlOut := fs.String("html", "", "Optional path for a self-contained HTML human-review card")
 	jsonOut := fs.Bool("json", false, "Emit full JSON result instead of Markdown report")
 	_ = fs.Parse(args)
 
@@ -143,6 +148,13 @@ func runCase(args []string) {
 		os.Exit(1)
 	}
 
+	if strings.TrimSpace(*htmlOut) != "" {
+		if err := writeHTMLReport(*htmlOut, res); err != nil {
+			fmt.Fprintf(os.Stderr, "write HTML report: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
 	if *jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -150,6 +162,14 @@ func runCase(args []string) {
 		return
 	}
 	fmt.Print(pipeline.FormatReportMarkdown(res))
+}
+
+func writeHTMLReport(path string, res pipeline.Result) error {
+	html, err := pipeline.FormatReportHTML(res)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(html), 0o644)
 }
 
 func runBenchmark(args []string) {

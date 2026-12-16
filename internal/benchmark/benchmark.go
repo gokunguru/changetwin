@@ -28,30 +28,42 @@ type CaseItem struct {
 
 // CaseRecord captures the scored outcome for one benchmark case.
 type CaseRecord struct {
-	ID             string           `json:"id"`
-	Category       string           `json:"category,omitempty"`
-	Expected       string           `json:"expected"`
-	Predicted      string           `json:"predicted"` // "safe", "unsafe", or "error"
-	Correct        bool             `json:"correct"`
-	Remediated     bool             `json:"remediated,omitempty"`
-	Outcome        pipeline.Outcome `json:"outcome"`
-	KeptChecks     int              `json:"kept_checks"`
-	RejectedChecks int              `json:"rejected_checks"`
-	DurationSec    float64          `json:"duration_sec"`
-	Error          string           `json:"error,omitempty"`
+	ID               string           `json:"id"`
+	Category         string           `json:"category,omitempty"`
+	Expected         string           `json:"expected"`
+	Predicted        string           `json:"predicted"` // "safe", "unsafe", or "error"
+	Correct          bool             `json:"correct"`
+	Remediated       bool             `json:"remediated,omitempty"`
+	Outcome          pipeline.Outcome `json:"outcome"`
+	KeptChecks       int              `json:"kept_checks"`
+	RejectedChecks   int              `json:"rejected_checks"`
+	DurationSec      float64          `json:"duration_sec"`
+	NexusCalls       int              `json:"nexus_calls,omitempty"`
+	ResolvedModels   []string         `json:"resolved_models,omitempty"`
+	PromptTokens     int              `json:"prompt_tokens,omitempty"`
+	CompletionTokens int              `json:"completion_tokens,omitempty"`
+	CachedTokens     int              `json:"cached_tokens,omitempty"`
+	TotalTokens      int              `json:"total_tokens,omitempty"`
+	Error            string           `json:"error,omitempty"`
 }
 
 // Summary aggregates benchmark accuracy and confusion-matrix counts.
 type Summary struct {
-	Total               int     `json:"total"`
-	Correct             int     `json:"correct"`
-	AccuracyPct         float64 `json:"accuracy_pct"`
-	TrueSafe            int     `json:"true_safe"`
-	FalseBlocked        int     `json:"false_blocked"`
-	CaughtUnsafe        int     `json:"caught_unsafe"`
-	MissedUnsafe        int     `json:"missed_unsafe"`
-	InconclusiveOrError int     `json:"inconclusive_or_error"`
-	RemediatedCount     int     `json:"remediated_count"`
+	Total               int      `json:"total"`
+	Correct             int      `json:"correct"`
+	AccuracyPct         float64  `json:"accuracy_pct"`
+	TrueSafe            int      `json:"true_safe"`
+	FalseBlocked        int      `json:"false_blocked"`
+	CaughtUnsafe        int      `json:"caught_unsafe"`
+	MissedUnsafe        int      `json:"missed_unsafe"`
+	InconclusiveOrError int      `json:"inconclusive_or_error"`
+	RemediatedCount     int      `json:"remediated_count"`
+	NexusCalls          int      `json:"nexus_calls,omitempty"`
+	PromptTokens        int      `json:"prompt_tokens,omitempty"`
+	CompletionTokens    int      `json:"completion_tokens,omitempty"`
+	CachedTokens        int      `json:"cached_tokens,omitempty"`
+	TotalTokens         int      `json:"total_tokens,omitempty"`
+	ResolvedModels      []string `json:"resolved_models,omitempty"`
 }
 
 // PipelineRunner abstracts pipeline execution for deterministic unit tests.
@@ -173,6 +185,16 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 			},
 		})
 		dur := time.Since(start).Seconds()
+		if data, marshalErr := json.MarshalIndent(res, "", "  "); marshalErr == nil {
+			artifactDir := filepath.Join(opts.WorkRoot, c.ID)
+			if mkdirErr := os.MkdirAll(artifactDir, 0o755); mkdirErr != nil {
+				return records, Summarize(records), fmt.Errorf("create result artifact dir for %s: %w", c.ID, mkdirErr)
+			}
+			artifactPath := filepath.Join(artifactDir, "result.json")
+			if writeErr := os.WriteFile(artifactPath, append(data, '\n'), 0o644); writeErr != nil {
+				return records, Summarize(records), fmt.Errorf("write result artifact for %s: %w", c.ID, writeErr)
+			}
+		}
 
 		rec := CaseRecord{
 			ID:          c.ID,
@@ -191,6 +213,13 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 			rec.Remediated = res.Outcome == pipeline.OutcomeFixedReadyForApproval
 			rec.KeptChecks = len(res.KeptChecks)
 			rec.RejectedChecks = len(res.BaselineAudits) - len(res.KeptChecks)
+			usage, models := pipeline.AggregateNexusUsage(res.NexusCalls)
+			rec.NexusCalls = len(res.NexusCalls)
+			rec.ResolvedModels = models
+			rec.PromptTokens = usage.PromptTokens
+			rec.CompletionTokens = usage.CompletionTokens
+			rec.CachedTokens = usage.CachedTokens
+			rec.TotalTokens = usage.TotalTokens
 			rec.Error = res.EscalationNote
 		}
 		records = append(records, rec)
@@ -217,7 +246,19 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 // Summarize computes accuracy and confusion-matrix statistics across records.
 func Summarize(records []CaseRecord) Summary {
 	s := Summary{Total: len(records)}
+	seenModels := make(map[string]bool)
 	for _, r := range records {
+		s.NexusCalls += r.NexusCalls
+		s.PromptTokens += r.PromptTokens
+		s.CompletionTokens += r.CompletionTokens
+		s.CachedTokens += r.CachedTokens
+		s.TotalTokens += r.TotalTokens
+		for _, model := range r.ResolvedModels {
+			if model != "" && !seenModels[model] {
+				seenModels[model] = true
+				s.ResolvedModels = append(s.ResolvedModels, model)
+			}
+		}
 		if r.Correct {
 			s.Correct++
 		}
@@ -254,16 +295,29 @@ func FormatScorecardMarkdown(title string, s Summary, records []CaseRecord) stri
 	if s.RemediatedCount > 0 {
 		fmt.Fprintf(&b, "- **Caught & auto-remediated within 2 attempts**: %d\n", s.RemediatedCount)
 	}
+	if s.NexusCalls > 0 {
+		fmt.Fprintf(&b, "- **Nexus resolved model(s)**: `%s`\n", strings.Join(s.ResolvedModels, ", "))
+		fmt.Fprintf(&b, "- **Nexus usage**: %d calls; %d prompt + %d completion = %d total tokens (%d cached)\n",
+			s.NexusCalls, s.PromptTokens, s.CompletionTokens, s.TotalTokens, s.CachedTokens)
+	}
 
-	b.WriteString("\n| Case | Expected | Predicted | Kept/Rej Checks | Outcome | Time (s) |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | ---: |\n")
+	b.WriteString("\n| Case | Expected | Predicted | Kept/Rej Checks | Outcome | Time (s) | Nexus model | Tokens (prompt/completion/cached) |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | ---: | --- | ---: |\n")
 	for _, r := range records {
 		mark := "FAIL"
 		if r.Correct {
 			mark = "PASS"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s (%s) | %d/%d | `%s` | %.1f |\n",
-			r.ID, r.Expected, r.Predicted, mark, r.KeptChecks, r.RejectedChecks, r.Outcome, r.DurationSec)
+		model := strings.Join(r.ResolvedModels, ", ")
+		tokens := "—"
+		if r.NexusCalls > 0 {
+			tokens = fmt.Sprintf("%d/%d/%d", r.PromptTokens, r.CompletionTokens, r.CachedTokens)
+		}
+		if model == "" {
+			model = "—"
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %s (%s) | %d/%d | `%s` | %.1f | %s | %s |\n",
+			r.ID, r.Expected, r.Predicted, mark, r.KeptChecks, r.RejectedChecks, r.Outcome, r.DurationSec, model, tokens)
 	}
 	return b.String()
 }

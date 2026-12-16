@@ -43,6 +43,10 @@ type PlannerClient interface {
 	ProposeConfigFix(ctx context.Context, ticket, topologySummary, currentDiff string, failures []netdryrun.CheckOutcome, nodeConfigs map[string]string) ([]corpus.Edit, string, error)
 }
 
+type usagePlannerClient interface {
+	ProposeConfigFixWithUsage(ctx context.Context, ticket, topologySummary, currentDiff string, failures []netdryrun.CheckOutcome, nodeConfigs map[string]string) (planner.ConfigFix, error)
+}
+
 // Config controls ChangeTwin validation strictness and remediation bounds.
 type Config struct {
 	StrictTestTheTests bool // Keep true in production; false enables raw ablation runs.
@@ -73,20 +77,24 @@ type FixAttempt struct {
 	Summary string              `json:"summary"`
 	Edits   []corpus.Edit       `json:"edits"`
 	Result  netdryrun.RunResult `json:"result"`
+	Usage   *schema.NexusUsage  `json:"usage,omitempty"`
 }
 
 // Result contains the full auditable trace of a ChangeTwin run.
 type Result struct {
-	CaseID          string               `json:"case_id"`
-	Outcome         Outcome              `json:"outcome"`
-	Safe            bool                 `json:"safe"`
-	Intent          schema.Intent        `json:"intent"`
-	BaselineAudits  []BaselineAudit      `json:"baseline_audits"`
+	CaseID          string                 `json:"case_id"`
+	Ticket          string                 `json:"ticket,omitempty"`
+	Outcome         Outcome                `json:"outcome"`
+	Safe            bool                   `json:"safe"`
+	Intent          schema.Intent          `json:"intent"`
+	BaselineAudits  []BaselineAudit        `json:"baseline_audits"`
 	KeptChecks      []planner.PlannedCheck `json:"kept_checks"`
-	ValidatedYAML   string               `json:"validated_yaml"`
-	CandidateResult netdryrun.RunResult  `json:"candidate_result"`
-	FixAttempts     []FixAttempt         `json:"fix_attempts,omitempty"`
-	EscalationNote  string               `json:"escalation_note,omitempty"`
+	ValidatedYAML   string                 `json:"validated_yaml"`
+	ValidatedSHA256 string                 `json:"validated_sha256,omitempty"`
+	CandidateResult netdryrun.RunResult    `json:"candidate_result"`
+	FixAttempts     []FixAttempt           `json:"fix_attempts,omitempty"`
+	NexusCalls      []schema.NexusUsage    `json:"nexus_calls,omitempty"`
+	EscalationNote  string                 `json:"escalation_note,omitempty"`
 }
 
 // Orchestrator runs ChangeTwin end-to-end.
@@ -154,7 +162,11 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 
 	out := Result{
 		CaseID: req.Case.ID,
+		Ticket: req.Case.Ticket,
 		Intent: plan.Intent,
+	}
+	if plan.Usage != nil {
+		out.NexusCalls = append(out.NexusCalls, *plan.Usage)
 	}
 
 	kept, audits, err := o.filterChecks(ctx, baseWork, plan.LabFile, plan.Timeout, plan.Items)
@@ -199,6 +211,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("hash final spec: %w", err)
 	}
+	out.ValidatedSHA256 = specHash
 
 	candRes, err := o.runner.Run(ctx, specPath)
 	if err != nil {
@@ -229,14 +242,20 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	lastRes := candRes
 	for attempt := 1; attempt <= o.cfg.MaxFixAttempts; attempt++ {
 		nodeCfgs := readRelevantConfigs(candWork, currentEdits, plan.Intent.TargetDevicesHint)
-		fixEdits, summary, err := o.planner.ProposeConfigFix(
-			ctx,
-			req.Case.Ticket,
-			req.TopologySummary,
-			corpus.FormatDiff(currentEdits),
-			lastRes.Failures,
-			nodeCfgs,
-		)
+		fix := planner.ConfigFix{}
+		if usagePlanner, ok := o.planner.(usagePlannerClient); ok {
+			fix, err = usagePlanner.ProposeConfigFixWithUsage(
+				ctx, req.Case.Ticket, req.TopologySummary, corpus.FormatDiff(currentEdits), lastRes.Failures, nodeCfgs,
+			)
+		} else {
+			fix.Edits, fix.Summary, err = o.planner.ProposeConfigFix(
+				ctx, req.Case.Ticket, req.TopologySummary, corpus.FormatDiff(currentEdits), lastRes.Failures, nodeCfgs,
+			)
+		}
+		fixEdits, summary := fix.Edits, fix.Summary
+		if fix.Usage != nil {
+			out.NexusCalls = append(out.NexusCalls, *fix.Usage)
+		}
 		if err != nil {
 			out.Outcome = OutcomeEscalateHumanReview
 			out.Safe = false
@@ -273,6 +292,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 			Summary: summary,
 			Edits:   fixEdits,
 			Result:  fixRes,
+			Usage:   fix.Usage,
 		})
 		lastRes = fixRes
 		out.CandidateResult = fixRes
@@ -559,11 +579,40 @@ func (o *Orchestrator) approveOutcome(out *Result, audits []BaselineAudit, fixed
 	out.Safe = true
 }
 
+// AggregateNexusUsage sums token counts and lists each distinct resolved model
+// in first-observed order. Missing provider fields remain zero.
+func AggregateNexusUsage(calls []schema.NexusUsage) (schema.NexusUsage, []string) {
+	var total schema.NexusUsage
+	seen := make(map[string]bool)
+	var models []string
+	for _, call := range calls {
+		total.PromptTokens += call.PromptTokens
+		total.CompletionTokens += call.CompletionTokens
+		total.CachedTokens += call.CachedTokens
+		total.TotalTokens += call.TotalTokens
+		if call.ResolvedModel != "" && !seen[call.ResolvedModel] {
+			seen[call.ResolvedModel] = true
+			models = append(models, call.ResolvedModel)
+		}
+	}
+	return total, models
+}
+
 // FormatReportMarkdown builds a concise human-review handoff summary.
 func FormatReportMarkdown(res Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ChangeTwin Report: %s\n\n", res.CaseID)
 	fmt.Fprintf(&b, "- **Outcome**: `%s` (Safe: `%v`)\n", res.Outcome, res.Safe)
+	if strings.TrimSpace(res.Ticket) != "" {
+		fmt.Fprintf(&b, "- **Ticket**: %s\n", res.Ticket)
+	}
+	if res.ValidatedSHA256 != "" {
+		fmt.Fprintf(&b, "- **Immutable validated checks SHA-256**: `%s`\n", res.ValidatedSHA256)
+	}
+	if usage, models := AggregateNexusUsage(res.NexusCalls); len(res.NexusCalls) > 0 {
+		fmt.Fprintf(&b, "- **Nexus**: model(s) `%s`; calls %d; prompt %d; completion %d; cached %d; total %d tokens\n",
+			strings.Join(models, ", "), len(res.NexusCalls), usage.PromptTokens, usage.CompletionTokens, usage.CachedTokens, usage.TotalTokens)
+	}
 	if strings.TrimSpace(res.Intent.Summary) != "" {
 		fmt.Fprintf(&b, "- **Intent**: %s\n", res.Intent.Summary)
 	}
@@ -596,6 +645,9 @@ func FormatReportMarkdown(res Result) string {
 		for _, fa := range res.FixAttempts {
 			fmt.Fprintf(&b, "- Attempt %d (%s): exit %d (passed %d, failed %d)\n",
 				fa.Attempt, fa.Summary, fa.Result.ExitCode, fa.Result.Passed, fa.Result.Failed)
+			if diff := corpus.FormatDiff(fa.Edits); diff != "" {
+				fmt.Fprintf(&b, "\n```diff\n%s\n```\n", diff)
+			}
 		}
 	}
 

@@ -21,6 +21,11 @@ type Completer interface {
 	Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error)
 }
 
+// UsageCompleter is implemented by clients that expose provider response metadata.
+type UsageCompleter interface {
+	CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt string) (string, schema.NexusUsage, error)
+}
+
 // PlanInput bundles everything the planner needs without leaking evaluation ground truth.
 type PlanInput struct {
 	LabFile         string `json:"lab_file,omitempty"`
@@ -44,10 +49,18 @@ type PlannedCheck struct {
 
 // Plan is the structured output produced from a ticket + config diff.
 type Plan struct {
-	LabFile string         `json:"lab_file"`
-	Timeout int            `json:"timeout"`
-	Intent  schema.Intent  `json:"intent"`
-	Items   []PlannedCheck `json:"items"`
+	LabFile string             `json:"lab_file"`
+	Timeout int                `json:"timeout"`
+	Intent  schema.Intent      `json:"intent"`
+	Items   []PlannedCheck     `json:"items"`
+	Usage   *schema.NexusUsage `json:"usage,omitempty"`
+}
+
+// ConfigFix is a bounded router-config-only remediation proposal.
+type ConfigFix struct {
+	Summary string             `json:"summary"`
+	Edits   []corpus.Edit      `json:"edits"`
+	Usage   *schema.NexusUsage `json:"usage,omitempty"`
 }
 
 // Planner synthesizes validation plans and bounded config patches via a Completer.
@@ -137,11 +150,25 @@ func (p *Planner) Plan(ctx context.Context, in PlanInput) (Plan, error) {
 	}
 
 	userPrompt := buildPlanPrompt(in)
-	raw, err := p.client.Complete(ctx, plannerSystemPrompt, userPrompt)
+	raw, usage, err := p.complete(ctx, plannerSystemPrompt, userPrompt)
 	if err != nil {
 		return Plan{}, fmt.Errorf("planner completion: %w", err)
 	}
-	return ParsePlanOutput(raw, labFile, timeout)
+	plan, err := ParsePlanOutput(raw, labFile, timeout)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan.Usage = usage
+	return plan, nil
+}
+
+func (p *Planner) complete(ctx context.Context, systemPrompt, userPrompt string) (string, *schema.NexusUsage, error) {
+	if client, ok := p.client.(UsageCompleter); ok {
+		raw, usage, err := client.CompleteWithUsage(ctx, systemPrompt, userPrompt)
+		return raw, &usage, err
+	}
+	raw, err := p.client.Complete(ctx, systemPrompt, userPrompt)
+	return raw, nil, err
 }
 
 // ParsePlanOutput validates and converts raw JSON model output into a validated Plan.
@@ -191,8 +218,14 @@ func ParsePlanOutput(raw, labFile string, timeout int) (Plan, error) {
 
 // ProposeConfigFix asks the LLM for targeted router config edits after localized check failures.
 func (p *Planner) ProposeConfigFix(ctx context.Context, ticket, topologySummary, currentDiff string, failures []netdryrun.CheckOutcome, nodeConfigs map[string]string) ([]corpus.Edit, string, error) {
+	fix, err := p.ProposeConfigFixWithUsage(ctx, ticket, topologySummary, currentDiff, failures, nodeConfigs)
+	return fix.Edits, fix.Summary, err
+}
+
+// ProposeConfigFixWithUsage also returns provider metadata for the remediation call.
+func (p *Planner) ProposeConfigFixWithUsage(ctx context.Context, ticket, topologySummary, currentDiff string, failures []netdryrun.CheckOutcome, nodeConfigs map[string]string) (ConfigFix, error) {
 	if p == nil || p.client == nil {
-		return nil, "", fmt.Errorf("planner client is not configured")
+		return ConfigFix{}, fmt.Errorf("planner client is not configured")
 	}
 	var b strings.Builder
 	b.WriteString("TICKET:\n" + strings.TrimSpace(ticket) + "\n\n")
@@ -213,27 +246,27 @@ func (p *Planner) ProposeConfigFix(ctx context.Context, ticket, topologySummary,
 		}
 	}
 
-	raw, err := p.client.Complete(ctx, fixSystemPrompt, b.String())
+	raw, usage, err := p.complete(ctx, fixSystemPrompt, b.String())
 	if err != nil {
-		return nil, "", fmt.Errorf("config fix completion: %w", err)
+		return ConfigFix{}, fmt.Errorf("config fix completion: %w", err)
 	}
 	jsonBlob, err := extractJSONObject(raw)
 	if err != nil {
-		return nil, "", fmt.Errorf("parse fix output: %w", err)
+		return ConfigFix{}, fmt.Errorf("parse fix output: %w", err)
 	}
 	var resp rawFixResponse
 	if err := json.Unmarshal([]byte(jsonBlob), &resp); err != nil {
-		return nil, "", fmt.Errorf("decode fix json: %w", err)
+		return ConfigFix{}, fmt.Errorf("decode fix json: %w", err)
 	}
 	if len(resp.Edits) == 0 {
-		return nil, resp.Summary, fmt.Errorf("fix proposal contained zero edits")
+		return ConfigFix{Summary: resp.Summary, Usage: usage}, fmt.Errorf("fix proposal contained zero edits")
 	}
 	for i, e := range resp.Edits {
 		if strings.TrimSpace(e.Node) == "" || (e.Replace == "" && e.Append == "") {
-			return nil, "", fmt.Errorf("edit[%d]: invalid edit payload", i)
+			return ConfigFix{}, fmt.Errorf("edit[%d]: invalid edit payload", i)
 		}
 	}
-	return resp.Edits, resp.Summary, nil
+	return ConfigFix{Summary: resp.Summary, Edits: resp.Edits, Usage: usage}, nil
 }
 
 // Validate checks a single PlannedCheck independent of top-level spec assembly.

@@ -32,6 +32,16 @@ type Intent struct {
 	TargetDevicesHint []string `json:"target_devices_hint"`
 }
 
+// NexusUsage records the resolved model and token accounting returned by one
+// Fireworks chat completion. Zero values mean the provider omitted that field.
+type NexusUsage struct {
+	ResolvedModel    string `json:"resolved_model,omitempty"`
+	PromptTokens     int    `json:"prompt_tokens,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	CachedTokens     int    `json:"cached_tokens,omitempty"`
+	TotalTokens      int    `json:"total_tokens,omitempty"`
+}
+
 // CandidateCheck represents one executable validation candidate proposed for Netdryrun.
 type CandidateCheck struct {
 	ID          string    `json:"id"`

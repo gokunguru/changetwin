@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/filter"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
@@ -358,6 +359,56 @@ func TestOrchestrator_BatchedBaselineRunsOnce(t *testing.T) {
 	}
 	if res.Outcome != OutcomeReadyForApproval || len(res.KeptChecks) != 2 {
 		t.Fatalf("expected 2 kept checks and approval, got outcome=%s kept=%d", res.Outcome, len(res.KeptChecks))
+	}
+}
+
+func TestFormatReportHTML_EscapesContentAndIncludesAudit(t *testing.T) {
+	res := Result{
+		CaseID:          "review-<script>alert(1)</script>",
+		Ticket:          "Ticket <img src=x onerror=alert(1)>",
+		Outcome:         OutcomeEscalateHumanReview,
+		Intent:          schema.Intent{Summary: "Summary <b>untrusted</b>", Ambiguities: []string{"Confirm <scope>"}},
+		ValidatedYAML:   "lab: topology.clab.yml\n",
+		ValidatedSHA256: "abc123",
+		BaselineAudits: []BaselineAudit{
+			{Check: planner.PlannedCheck{ID: "kept", Kind: schema.KindProtection}, Decision: filter.Decision{Keep: true, Reason: "baseline passed"}},
+			{Check: planner.PlannedCheck{ID: "rejected", Kind: schema.KindDesiredEffect}, Verdict: schema.VerdictPass, Decision: filter.Decision{Reason: "tautology <script>bad()</script>"}},
+		},
+		CandidateResult: netdryrun.RunResult{ExitCode: 1, Failed: 1},
+		FixAttempts: []FixAttempt{{
+			Attempt: 1,
+			Summary: "Restore guard",
+			Edits:   []corpus.Edit{{Node: "pe1", Replace: "old", With: "new"}},
+		}},
+		NexusCalls: []schema.NexusUsage{{ResolvedModel: "model-a", PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12}},
+	}
+	html, err := FormatReportHTML(res)
+	if err != nil {
+		t.Fatalf("FormatReportHTML failed: %v", err)
+	}
+	for _, want := range []string{"Human approval required", "KEPT", "REJECTED", "abc123", "model-a", "Restore guard", "&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;img src=x onerror=alert(1)&gt;"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("HTML report missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"<script>alert(1)</script>", "<img src=x onerror=alert(1)>", "<b>untrusted</b>"} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("HTML report contains unescaped content %q", forbidden)
+		}
+	}
+}
+
+func TestAggregateNexusUsage(t *testing.T) {
+	usage, models := AggregateNexusUsage([]schema.NexusUsage{
+		{ResolvedModel: "model-a", PromptTokens: 10, CompletionTokens: 2, CachedTokens: 4, TotalTokens: 12},
+		{ResolvedModel: "model-a", PromptTokens: 5, CompletionTokens: 3, CachedTokens: 1, TotalTokens: 8},
+		{ResolvedModel: "model-b", PromptTokens: 1, TotalTokens: 1},
+	})
+	if usage.PromptTokens != 16 || usage.CompletionTokens != 5 || usage.CachedTokens != 5 || usage.TotalTokens != 21 {
+		t.Fatalf("unexpected aggregate: %+v", usage)
+	}
+	if strings.Join(models, ",") != "model-a,model-b" {
+		t.Fatalf("unexpected models: %v", models)
 	}
 }
 

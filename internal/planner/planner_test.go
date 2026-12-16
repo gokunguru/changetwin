@@ -18,6 +18,16 @@ type fakeCompleter struct {
 	lastUser   string
 }
 
+type fakeUsageCompleter struct {
+	fakeCompleter
+	usage schema.NexusUsage
+}
+
+func (f *fakeUsageCompleter) CompleteWithUsage(_ context.Context, sys, usr string) (string, schema.NexusUsage, error) {
+	_, _ = f.Complete(context.Background(), sys, usr)
+	return f.reply, f.usage, f.err
+}
+
 func (f *fakeCompleter) Complete(_ context.Context, sys, usr string) (string, error) {
 	f.lastSystem = sys
 	f.lastUser = usr
@@ -114,6 +124,18 @@ func TestPlanner_PlanAndAssembleSpec(t *testing.T) {
 	}
 	if len(assembled.Checks) != 1 || len(assembled.Scenarios) != 1 {
 		t.Fatalf("unexpected assembled counts: checks=%d scenarios=%d", len(assembled.Checks), len(assembled.Scenarios))
+	}
+}
+
+func TestPlanner_CapturesUsage(t *testing.T) {
+	fc := &fakeUsageCompleter{usage: schema.NexusUsage{ResolvedModel: "resolved-model", PromptTokens: 12, CompletionTokens: 3, TotalTokens: 15}}
+	fc.reply = `{"intent":{},"items":[{"id":"guard","kind":"protection","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}}]}`
+	plan, err := New(fc).Plan(context.Background(), PlanInput{Ticket: "change"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Usage == nil || plan.Usage.ResolvedModel != "resolved-model" || plan.Usage.TotalTokens != 15 {
+		t.Fatalf("usage not captured: %+v", plan.Usage)
 	}
 }
 

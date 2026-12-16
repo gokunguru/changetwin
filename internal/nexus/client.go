@@ -13,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/gokunguru/changetwin/internal/schema"
 )
 
 const DefaultBaseURL = "https://api.fireworks.ai/inference/v1"
@@ -81,6 +83,15 @@ type chatResponse struct {
 	Choices []struct {
 		Message Message `json:"message"`
 	} `json:"choices"`
+	Usage struct {
+		PromptTokens        int `json:"prompt_tokens"`
+		CompletionTokens    int `json:"completion_tokens"`
+		TotalTokens         int `json:"total_tokens"`
+		CachedTokens        int `json:"cached_tokens"`
+		PromptTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
@@ -88,6 +99,13 @@ type chatResponse struct {
 
 // Complete sends a prompt and returns the assistant message content.
 func (c *Client) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	content, _, err := c.CompleteWithUsage(ctx, systemPrompt, userPrompt)
+	return content, err
+}
+
+// CompleteWithUsage sends a prompt and returns both the assistant content and
+// provider-reported routing/token metadata.
+func (c *Client) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt string) (string, schema.NexusUsage, error) {
 	payload := chatRequest{
 		Model: c.cfg.Model,
 		Messages: []Message{
@@ -98,39 +116,50 @@ func (c *Client) Complete(ctx context.Context, systemPrompt, userPrompt string) 
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("marshal request: %w", err)
+		return "", schema.NexusUsage{}, fmt.Errorf("marshal request: %w", err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("create request: %w", err)
+		return "", schema.NexusUsage{}, fmt.Errorf("create request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("execute request: %w", err)
+		return "", schema.NexusUsage{}, fmt.Errorf("execute request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
+		return "", schema.NexusUsage{}, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("fireworks API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return "", schema.NexusUsage{}, fmt.Errorf("fireworks API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 
 	var parsed chatResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return "", fmt.Errorf("decode response: %w", err)
+		return "", schema.NexusUsage{}, fmt.Errorf("decode response: %w", err)
 	}
 	if parsed.Error != nil {
-		return "", fmt.Errorf("fireworks API returned error: %s", parsed.Error.Message)
+		return "", schema.NexusUsage{}, fmt.Errorf("fireworks API returned error: %s", parsed.Error.Message)
 	}
 	if len(parsed.Choices) == 0 {
-		return "", errors.New("fireworks API returned empty choices")
+		return "", schema.NexusUsage{}, errors.New("fireworks API returned empty choices")
 	}
-	return parsed.Choices[0].Message.Content, nil
+	cached := parsed.Usage.PromptTokensDetails.CachedTokens
+	if cached == 0 {
+		cached = parsed.Usage.CachedTokens
+	}
+	usage := schema.NexusUsage{
+		ResolvedModel:    parsed.Model,
+		PromptTokens:     parsed.Usage.PromptTokens,
+		CompletionTokens: parsed.Usage.CompletionTokens,
+		CachedTokens:     cached,
+		TotalTokens:      parsed.Usage.TotalTokens,
+	}
+	return parsed.Choices[0].Message.Content, usage, nil
 }

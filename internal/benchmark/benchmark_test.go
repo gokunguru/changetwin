@@ -2,12 +2,14 @@ package benchmark
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gokunguru/changetwin/internal/pipeline"
 	"github.com/gokunguru/changetwin/internal/planner"
+	"github.com/gokunguru/changetwin/internal/schema"
 )
 
 type mockPipeline struct {
@@ -47,14 +49,19 @@ func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
 				Safe:           true,
 				KeptChecks:     []planner.PlannedCheck{{ID: "k1"}, {ID: "k2"}},
 				BaselineAudits: []pipeline.BaselineAudit{{}, {}, {}},
+				NexusCalls: []schema.NexusUsage{
+					{ResolvedModel: "model-a", PromptTokens: 100, CompletionTokens: 20, CachedTokens: 50, TotalTokens: 120},
+					{ResolvedModel: "model-a", PromptTokens: 40, CompletionTokens: 10, CachedTokens: 20, TotalTokens: 50},
+				},
 			},
 		},
 	}
 
 	outPath := filepath.Join(t.TempDir(), "results.jsonl")
+	workRoot := filepath.Join(t.TempDir(), "work")
 	records, sum, err := Run(context.Background(), mp, cases, Options{
 		BaseDir:  "/tmp/base",
-		WorkRoot: filepath.Join(t.TempDir(), "work"),
+		WorkRoot: workRoot,
 		OnlyIDs:  map[string]bool{"06-customer-adds-prefix": true, "30-peer-import-filter-removed": true},
 		OutJSONL: outPath,
 	})
@@ -63,6 +70,12 @@ func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
 	}
 	if len(records) != 2 || sum.Correct != 2 || sum.CaughtUnsafe != 1 || sum.TrueSafe != 1 || sum.RemediatedCount != 1 {
 		t.Fatalf("unexpected summary %+v records=%+v", sum, records)
+	}
+	if sum.NexusCalls != 2 || sum.PromptTokens != 140 || sum.CompletionTokens != 30 || sum.CachedTokens != 70 || sum.TotalTokens != 170 {
+		t.Fatalf("unexpected Nexus summary: %+v", sum)
+	}
+	if data, err := os.ReadFile(filepath.Join(workRoot, "30-peer-import-filter-removed", "result.json")); err != nil || !strings.Contains(string(data), "model-a") {
+		t.Fatalf("expected full result artifact with telemetry, data=%s err=%v", data, err)
 	}
 
 	// Second run with --resume across ALL 3 cases should execute ONLY case 23!
