@@ -145,6 +145,11 @@ func TestPlanner_CapturesUsage(t *testing.T) {
 	if plan.Usage == nil || plan.Usage.ResolvedModel != "resolved-model" || plan.Usage.TotalTokens != 15 {
 		t.Fatalf("usage not captured: %+v", plan.Usage)
 	}
+	fc.reply = `not json`
+	plan, err = New(fc).Plan(context.Background(), PlanInput{Ticket: "change"})
+	if err == nil || plan.Usage == nil || plan.Usage.TotalTokens != 15 {
+		t.Fatalf("usage lost on parse failure: plan=%+v err=%v", plan, err)
+	}
 }
 
 func TestParsePlanOutput_RejectsInvalidPlans(t *testing.T) {

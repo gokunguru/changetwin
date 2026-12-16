@@ -2,6 +2,7 @@ package benchmark
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,19 @@ func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
 	}
 	if !strings.Contains(md, "170 total tokens") || !strings.Contains(md, "model-a") {
 		t.Fatalf("scorecard missing Nexus telemetry:\n%s", md)
+	}
+}
+
+func TestBenchmark_ErrorRetainsProviderUsage(t *testing.T) {
+	mp := &mockPipeline{
+		results: map[string]pipeline.Result{"01-one": {NexusCalls: []schema.NexusUsage{{ResolvedModel: "model-a", TotalTokens: 9}}}},
+		errs:    map[string]error{"01-one": errors.New("malformed plan")},
+	}
+	records, sum, err := Run(context.Background(), mp, []CaseItem{{ID: "01-one", Expected: "safe"}}, Options{
+		BaseDir: "/tmp/base", WorkRoot: filepath.Join(t.TempDir(), "work"), OutJSONL: filepath.Join(t.TempDir(), "results.jsonl"),
+	})
+	if err != nil || len(records) != 1 || records[0].Predicted != "error" || records[0].TotalTokens != 9 || sum.TotalTokens != 9 {
+		t.Fatalf("error usage not retained: records=%+v sum=%+v err=%v", records, sum, err)
 	}
 }
 

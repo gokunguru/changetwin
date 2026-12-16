@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,12 +17,13 @@ import (
 
 type stubPlanner struct {
 	plan    planner.Plan
+	planErr error
 	fixFunc func(attempt int) ([]corpus.Edit, string, error)
 	calls   int
 }
 
 func (s *stubPlanner) Plan(_ context.Context, _ planner.PlanInput) (planner.Plan, error) {
-	return s.plan, nil
+	return s.plan, s.planErr
 }
 
 func (s *stubPlanner) ProposeConfigFix(_ context.Context, _, _, _ string, _ []netdryrun.CheckOutcome, _ map[string]string) ([]corpus.Edit, string, error) {
@@ -362,6 +364,21 @@ func TestOrchestrator_BatchedBaselineRunsOnce(t *testing.T) {
 	}
 	if res.Outcome != OutcomeReadyForApproval || len(res.KeptChecks) != 2 {
 		t.Fatalf("expected 2 kept checks and approval, got outcome=%s kept=%d", res.Outcome, len(res.KeptChecks))
+	}
+}
+
+func TestOrchestrator_PreservesUsageOnPlanError(t *testing.T) {
+	pl := &stubPlanner{
+		plan:    planner.Plan{Usage: &schema.NexusUsage{ResolvedModel: "model-a", TotalTokens: 9}},
+		planErr: errors.New("malformed plan"),
+	}
+	orch := New(pl, &stubRunner{}, Config{StrictTestTheTests: true})
+	res, err := orch.Run(context.Background(), Request{
+		BaseDir: setupFakeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "work"),
+		Case: corpus.Case{ID: "broken", Ticket: "test"},
+	})
+	if err == nil || len(res.NexusCalls) != 1 || res.NexusCalls[0].TotalTokens != 9 || res.CaseID != "broken" {
+		t.Fatalf("plan error audit lost: res=%+v err=%v", res, err)
 	}
 }
 

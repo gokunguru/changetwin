@@ -217,22 +217,22 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 			rec.Predicted = PredictedVerdict(res)
 			rec.Correct = rec.Predicted == c.Expected
 			rec.Remediated = res.Outcome == pipeline.OutcomeFixedReadyForApproval
-			rec.KeptChecks = len(res.KeptChecks)
-			rec.RejectedChecks = len(res.BaselineAudits) - len(res.KeptChecks)
-			for _, audit := range res.BaselineAudits {
-				if strings.Contains(audit.Decision.Reason, "netdryrun validate rejected syntax") {
-					rec.SyntaxRejectedChecks++
-				}
-			}
-			usage, models := pipeline.AggregateNexusUsage(res.NexusCalls)
-			rec.NexusCalls = len(res.NexusCalls)
-			rec.ResolvedModels = models
-			rec.PromptTokens = usage.PromptTokens
-			rec.CompletionTokens = usage.CompletionTokens
-			rec.CachedTokens = usage.CachedTokens
-			rec.TotalTokens = usage.TotalTokens
 			rec.Error = res.EscalationNote
 		}
+		rec.KeptChecks = len(res.KeptChecks)
+		rec.RejectedChecks = len(res.BaselineAudits) - len(res.KeptChecks)
+		for _, audit := range res.BaselineAudits {
+			if strings.Contains(audit.Decision.Reason, "netdryrun validate rejected syntax") {
+				rec.SyntaxRejectedChecks++
+			}
+		}
+		usage, models := pipeline.AggregateNexusUsage(res.NexusCalls)
+		rec.NexusCalls = len(res.NexusCalls)
+		rec.ResolvedModels = models
+		rec.PromptTokens = usage.PromptTokens
+		rec.CompletionTokens = usage.CompletionTokens
+		rec.CachedTokens = usage.CachedTokens
+		rec.TotalTokens = usage.TotalTokens
 		records = append(records, rec)
 		if opts.Progress != nil {
 			mark := "FAIL"

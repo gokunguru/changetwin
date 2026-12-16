@@ -149,6 +149,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	}
 
 	diffText := corpus.FormatDiff(req.Case.Edits)
+	out := Result{CaseID: req.Case.ID, Ticket: req.Case.Ticket}
 	plan, err := o.planner.Plan(ctx, planner.PlanInput{
 		LabFile:         labFile,
 		Timeout:         o.cfg.Timeout,
@@ -157,18 +158,14 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		TopologySummary: req.TopologySummary,
 		Diff:            diffText,
 	})
-	if err != nil {
-		return Result{}, fmt.Errorf("plan checks: %w", err)
-	}
-
-	out := Result{
-		CaseID: req.Case.ID,
-		Ticket: req.Case.Ticket,
-		Intent: plan.Intent,
-	}
 	if plan.Usage != nil {
 		out.NexusCalls = append(out.NexusCalls, *plan.Usage)
 	}
+	if err != nil {
+		return out, fmt.Errorf("plan checks: %w", err)
+	}
+
+	out.Intent = plan.Intent
 
 	kept, audits, err := o.filterChecks(ctx, baseWork, plan.LabFile, plan.Timeout, plan.Items)
 	if err != nil {

@@ -162,7 +162,7 @@ func (p *Planner) Plan(ctx context.Context, in PlanInput) (Plan, error) {
 	}
 	plan, err := ParsePlanOutput(raw, labFile, timeout)
 	if err != nil {
-		return Plan{}, err
+		return Plan{Usage: usage}, err
 	}
 	plan.Usage = usage
 	return plan, nil
