@@ -119,12 +119,12 @@ Rules for Netdryrun v0.4.3 schema:
    For link_down, ONLY use exact data-plane interface names from topology_summary (e.g. eth1, eth2, eth3 — never eth0 management).
    When testing missing import filters or max-prefix safeguards via inject_routes, assert unauthorized prefixes stay absent ("route" with "present":false).
 3. Classify invariants that must hold BEFORE and AFTER the change as "protection".
-   Classify newly requested outcomes (e.g. a newly announced customer prefix or loosened policy) as "desired_effect".
+   Classify explicitly authorized new outcomes (e.g. a customer prefix the ticket authorizes) as "desired_effect". A config statement's presence is not by itself evidence that every resulting route is authorized.
 4. If the ticket is vague or omits bounds, list open questions under "intent.ambiguities" instead of inventing unrequested policy relaxations.
 5. Prefer "route" presence/absence checks for reachability and propagation. Use "bgp_route" only when the ticket explicitly requires an exact AS path or next hop; do not invent those attributes.
 6. Use "ping" only when both source and target are explicit addresses in the ticket or topology summary. A newly advertised prefix does not imply that a host exists at .1 or any other address.
-7. When the diff removes or relaxes a filter, prefix limit, or other safeguard, add a "protection" scenario that injects representative unauthorized routes and asserts they remain absent or bounded. Do not classify removal of a safeguard as a desired effect.
-8. For new redistribution or origination, pair intended route-presence checks with negative checks for unauthorized connected/third-party prefixes when the ticket or topology identifies them.
+7. When the diff removes or relaxes a filter, prefix limit, or other safeguard, add a "protection" scenario that injects representative unauthorized routes and asserts they remain absent or bounded. For a prefix-limit guard, inject more routes than the limit from the neighbor's authorized allocation; routes outside an import filter do not exercise the limit. Do not classify removal of a safeguard as a desired effect.
+8. For redistribution or new origination, only prefixes explicitly authorized by the ticket are desired effects. Add "protection" absence checks for other connected infrastructure or third-party prefixes identified by the topology. If ownership or the intended audience is unclear, flag an ambiguity rather than treating propagation as desired.
 9. Do not add disruptive link_down scenarios unless failover or link behavior is requested or directly affected by the diff.
 10. Every plan MUST include at least one steady-state "protection" check (Netdryrun v0.4.3 requires a non-empty top-level "checks" list).
 11. Keep checks focused and minimal (high signal, low token cost).`

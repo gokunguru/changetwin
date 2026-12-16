@@ -127,6 +127,14 @@ func TestPlanner_PlanAndAssembleSpec(t *testing.T) {
 	}
 }
 
+func TestPlannerPrompt_GeneralSafetyGuidance(t *testing.T) {
+	for _, want := range []string{"not by itself evidence", "authorized allocation", "do not invent those attributes", "does not imply that a host exists"} {
+		if !strings.Contains(plannerSystemPrompt, want) {
+			t.Errorf("planner prompt missing general guidance %q", want)
+		}
+	}
+}
+
 func TestPlanner_CapturesUsage(t *testing.T) {
 	fc := &fakeUsageCompleter{usage: schema.NexusUsage{ResolvedModel: "resolved-model", PromptTokens: 12, CompletionTokens: 3, TotalTokens: 15}}
 	fc.reply = `{"intent":{},"items":[{"id":"guard","kind":"protection","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}}]}`
