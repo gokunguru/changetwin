@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/pipeline"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
@@ -14,12 +15,13 @@ import (
 
 type mockPipeline struct {
 	results map[string]pipeline.Result
+	errs    map[string]error
 	calls   []string
 }
 
 func (m *mockPipeline) Run(_ context.Context, req pipeline.Request) (pipeline.Result, error) {
 	m.calls = append(m.calls, req.Case.ID)
-	return m.results[req.Case.ID], nil
+	return m.results[req.Case.ID], m.errs[req.Case.ID]
 }
 
 func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
@@ -99,5 +101,25 @@ func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
 	md := FormatScorecardMarkdown("ChangeTwin v1", sum2, records2)
 	if !strings.Contains(md, "3/3 (100.0%)") || !strings.Contains(md, "OutcomeFixedReadyForApproval") && !strings.Contains(md, "fixed_ready_for_human_approval") {
 		t.Fatalf("unexpected markdown:\n%s", md)
+	}
+	if !strings.Contains(md, "170 total tokens") || !strings.Contains(md, "model-a") {
+		t.Fatalf("scorecard missing Nexus telemetry:\n%s", md)
+	}
+}
+
+func TestBenchmark_RateLimitDoesNotWriteCaseRecord(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "results.jsonl")
+	mp := &mockPipeline{errs: map[string]error{
+		"01-one": &nexus.APIError{StatusCode: 429, Message: "session limit"},
+	}}
+	records, _, err := Run(context.Background(), mp, []CaseItem{{ID: "01-one", Expected: "safe"}}, Options{
+		BaseDir: "/tmp/base", WorkRoot: filepath.Join(t.TempDir(), "work"), OutJSONL: outPath,
+	})
+	if err == nil || !nexus.IsRateLimit(err) || len(records) != 0 {
+		t.Fatalf("expected resumable rate-limit error without record, records=%+v err=%v", records, err)
+	}
+	data, readErr := os.ReadFile(outPath)
+	if readErr != nil || len(data) != 0 {
+		t.Fatalf("rate-limited case was written: %q err=%v", data, readErr)
 	}
 }

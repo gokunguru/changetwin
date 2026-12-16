@@ -19,6 +19,22 @@ import (
 
 const DefaultBaseURL = "https://api.fireworks.ai/inference/v1"
 
+// APIError preserves the provider HTTP status for controlled retry handling.
+type APIError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("fireworks API error (%d): %s", e.StatusCode, e.Message)
+}
+
+// IsRateLimit reports whether err is a Fireworks HTTP 429 response.
+func IsRateLimit(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests
+}
+
 // Config configures the Fireworks Nexus client from environment or explicit options.
 type Config struct {
 	APIKey  string
@@ -137,7 +153,7 @@ func (c *Client) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt
 		return "", schema.NexusUsage{}, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode >= 300 {
-		return "", schema.NexusUsage{}, fmt.Errorf("fireworks API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return "", schema.NexusUsage{}, &APIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(raw))}
 	}
 
 	var parsed chatResponse

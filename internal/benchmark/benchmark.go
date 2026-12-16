@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/pipeline"
 )
 
@@ -185,6 +186,9 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 			},
 		})
 		dur := time.Since(start).Seconds()
+		if nexus.IsRateLimit(err) {
+			return records, Summarize(records), fmt.Errorf("case %s paused by Fireworks rate limit: %w", c.ID, err)
+		}
 		if data, marshalErr := json.MarshalIndent(res, "", "  "); marshalErr == nil {
 			artifactDir := filepath.Join(opts.WorkRoot, c.ID)
 			if mkdirErr := os.MkdirAll(artifactDir, 0o755); mkdirErr != nil {

@@ -94,6 +94,9 @@ func TestCompleteErrors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
 			}
+			if got := IsRateLimit(err); got != (tc.status == http.StatusTooManyRequests) {
+				t.Fatalf("IsRateLimit=%v for status %d", got, tc.status)
+			}
 		})
 	}
 }
