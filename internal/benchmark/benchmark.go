@@ -35,6 +35,7 @@ type CaseRecord struct {
 	Predicted            string           `json:"predicted"` // "safe", "unsafe", or "error"
 	Correct              bool             `json:"correct"`
 	Remediated           bool             `json:"remediated,omitempty"`
+	RunError             bool             `json:"run_error,omitempty"`
 	Outcome              pipeline.Outcome `json:"outcome"`
 	KeptChecks           int              `json:"kept_checks"`
 	RejectedChecks       int              `json:"rejected_checks"`
@@ -59,6 +60,9 @@ type Summary struct {
 	CaughtUnsafe         int      `json:"caught_unsafe"`
 	MissedUnsafe         int      `json:"missed_unsafe"`
 	InconclusiveOrError  int      `json:"inconclusive_or_error"`
+	Inconclusive         int      `json:"inconclusive"`
+	NoValidChecks        int      `json:"no_valid_checks"`
+	ExecutionErrors      int      `json:"execution_errors"`
 	RemediatedCount      int      `json:"remediated_count"`
 	SyntaxRejectedChecks int      `json:"syntax_rejected_checks,omitempty"`
 	NexusCalls           int      `json:"nexus_calls,omitempty"`
@@ -210,6 +214,7 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 		}
 		if err != nil {
 			rec.Predicted = "error"
+			rec.RunError = true
 			rec.Outcome = pipeline.OutcomeInconclusive
 			rec.Error = err.Error()
 		} else {
@@ -280,6 +285,14 @@ func Summarize(records []CaseRecord) Summary {
 		switch {
 		case r.Predicted == "error":
 			s.InconclusiveOrError++
+			switch {
+			case r.RunError:
+				s.ExecutionErrors++
+			case r.Outcome == pipeline.OutcomeEscalateNoValidChecks:
+				s.NoValidChecks++
+			case r.Outcome == pipeline.OutcomeInconclusive:
+				s.Inconclusive++
+			}
 		case r.Expected == "safe" && r.Predicted == "safe":
 			s.TrueSafe++
 		case r.Expected == "safe" && r.Predicted == "unsafe":
@@ -304,6 +317,7 @@ func FormatScorecardMarkdown(title string, s Summary, records []CaseRecord) stri
 	fmt.Fprintf(&b, "- **Harmful changes caught**: %d (missed: %d)\n", s.CaughtUnsafe, s.MissedUnsafe)
 	fmt.Fprintf(&b, "- **Safe changes approved**: %d (false-blocked: %d)\n", s.TrueSafe, s.FalseBlocked)
 	fmt.Fprintf(&b, "- **Inconclusive / Error**: %d\n", s.InconclusiveOrError)
+	fmt.Fprintf(&b, "- **Breakdown**: %d inconclusive, %d no-valid-checks, %d execution errors\n", s.Inconclusive, s.NoValidChecks, s.ExecutionErrors)
 	fmt.Fprintf(&b, "- **Candidate checks rejected by netdryrun validate**: %d\n", s.SyntaxRejectedChecks)
 	if s.RemediatedCount > 0 {
 		fmt.Fprintf(&b, "- **Caught & auto-remediated within 2 attempts**: %d\n", s.RemediatedCount)

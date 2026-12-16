@@ -112,6 +112,17 @@ func TestBenchmark_RunResumeAndSummarize(t *testing.T) {
 	}
 }
 
+func TestSummarizeFailureTaxonomy(t *testing.T) {
+	s := Summarize([]CaseRecord{
+		{Predicted: "error", Outcome: pipeline.OutcomeInconclusive},
+		{Predicted: "error", Outcome: pipeline.OutcomeEscalateNoValidChecks},
+		{Predicted: "error", Outcome: pipeline.OutcomeInconclusive, RunError: true},
+	})
+	if s.InconclusiveOrError != 3 || s.Inconclusive != 1 || s.NoValidChecks != 1 || s.ExecutionErrors != 1 {
+		t.Fatalf("unexpected failure taxonomy: %+v", s)
+	}
+}
+
 func TestBenchmark_ErrorRetainsProviderUsage(t *testing.T) {
 	mp := &mockPipeline{
 		results: map[string]pipeline.Result{"01-one": {NexusCalls: []schema.NexusUsage{{ResolvedModel: "model-a", TotalTokens: 9}}}},
