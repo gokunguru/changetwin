@@ -569,6 +569,11 @@ func (o *Orchestrator) approveOutcome(out *Result, audits []BaselineAudit, fixed
 	if o.cfg.StrictTestTheTests {
 		if ids := inconclusiveBaselineProtections(audits); len(ids) > 0 {
 			out.Outcome = OutcomeInconclusive
+			if fixed {
+				// The original candidate already failed a validated check. Preserve that
+				// observed failure without hiding the unresolved exit-3 protection.
+				out.Outcome = OutcomeEscalateHumanReview
+			}
 			out.Safe = false
 			out.EscalationNote = fmt.Sprintf("baseline protection check(s) %s returned inconclusive (exit 3); remaining checks passed but change cannot be safely approved", strings.Join(ids, ", "))
 			return

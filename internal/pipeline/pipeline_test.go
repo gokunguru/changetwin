@@ -458,6 +458,18 @@ func TestAggregateNexusUsage(t *testing.T) {
 	}
 }
 
+func TestApproveOutcome_FixedCandidateRetainsFailureAndInconclusiveWarning(t *testing.T) {
+	o := New(&stubPlanner{}, &stubRunner{}, Config{StrictTestTheTests: true})
+	out := Result{}
+	o.approveOutcome(&out, []BaselineAudit{{
+		Check:   planner.PlannedCheck{ID: "flood-guard", Kind: schema.KindProtection},
+		Verdict: schema.VerdictInconclusive,
+	}}, true)
+	if out.Outcome != OutcomeEscalateHumanReview || out.Safe || !strings.Contains(out.EscalationNote, "exit 3") {
+		t.Fatalf("unexpected fixed+inconclusive outcome: %+v", out)
+	}
+}
+
 func TestOrchestrator_BlocksApprovalWhenProtectionBaselineInconclusive(t *testing.T) {
 	base := setupFakeBaseDir(t)
 	max51 := 51
