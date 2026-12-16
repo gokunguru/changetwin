@@ -121,8 +121,13 @@ Rules for Netdryrun v0.4.3 schema:
 3. Classify invariants that must hold BEFORE and AFTER the change as "protection".
    Classify newly requested outcomes (e.g. a newly announced customer prefix or loosened policy) as "desired_effect".
 4. If the ticket is vague or omits bounds, list open questions under "intent.ambiguities" instead of inventing unrequested policy relaxations.
-5. Every plan MUST include at least one steady-state "protection" check (Netdryrun v0.4.3 requires a non-empty top-level "checks" list).
-6. Keep checks focused and minimal (high signal, low token cost).`
+5. Prefer "route" presence/absence checks for reachability and propagation. Use "bgp_route" only when the ticket explicitly requires an exact AS path or next hop; do not invent those attributes.
+6. Use "ping" only when both source and target are explicit addresses in the ticket or topology summary. A newly advertised prefix does not imply that a host exists at .1 or any other address.
+7. When the diff removes or relaxes a filter, prefix limit, or other safeguard, add a "protection" scenario that injects representative unauthorized routes and asserts they remain absent or bounded. Do not classify removal of a safeguard as a desired effect.
+8. For new redistribution or origination, pair intended route-presence checks with negative checks for unauthorized connected/third-party prefixes when the ticket or topology identifies them.
+9. Do not add disruptive link_down scenarios unless failover or link behavior is requested or directly affected by the diff.
+10. Every plan MUST include at least one steady-state "protection" check (Netdryrun v0.4.3 requires a non-empty top-level "checks" list).
+11. Keep checks focused and minimal (high signal, low token cost).`
 
 const fixSystemPrompt = `You are ChangeTwin proposing a minimal FRR configuration fix for a failing validation check.
 STRICT INVARIANT: You are ONLY modifying router configs via search/replace or append edits. NEVER suggest weakening or modifying validation checks.

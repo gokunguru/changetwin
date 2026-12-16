@@ -4,4 +4,5 @@ bin/
 *.out
 *.log
 tmp/
+/demo-output/
 .DS_Store
