@@ -104,6 +104,12 @@ go run ./cmd/changetwin benchmark \
   --base ~/workspace/Netdryrun/corpus/base \
   --cases benchmarks/corpus_v1.json \
   --resume --out /tmp/bench-strict.jsonl
+
+# Full v1 raw + v1/v2 test-the-tests ablation (10-minute 429 retry backoff):
+./scripts/run_ablation.sh
+
+# After the primary ablation: two variance passes and the single-model subset:
+./scripts/run_research.sh
 ```
 
 ---
@@ -123,6 +129,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the pipeline diagram, bas
 - `internal/benchmark/` — Resumable JSONL runner, confusion-matrix scorer, and Markdown scorecard reporter
 - `scripts/export_corpus.py` — Strips ground-truth `expected`/`rationale` spoilers into neutral change tickets (`benchmarks/corpus_v1.json`)
 - `scripts/demo.sh` — Reproducible safe-approval and caught-plus-remediated demo with HTML review cards
+- `scripts/run_ablation.sh` / `scripts/run_research.sh` — Locked, resumable primary and variance/model-comparison runs
 
 ---
 
