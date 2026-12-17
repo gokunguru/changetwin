@@ -55,6 +55,14 @@ type Plan struct {
 	Intent  schema.Intent      `json:"intent"`
 	Items   []PlannedCheck     `json:"items"`
 	Usage   *schema.NexusUsage `json:"usage,omitempty"`
+	// Rejected lists model items dropped by deterministic schema validation before any lab run.
+	Rejected []RejectedItem `json:"rejected,omitempty"`
+}
+
+// RejectedItem is one planner item refused by ParsePlanOutput, kept for the audit trail.
+type RejectedItem struct {
+	Item   PlannedCheck `json:"item"`
+	Reason string       `json:"reason"`
 }
 
 // ConfigFix is a bounded router-config-only remediation proposal.
@@ -113,8 +121,8 @@ Rules for Netdryrun v0.4.3 schema:
    - bgp_prefixes: {"type":"bgp_prefixes","name":"...","node":"...","neighbor":"IP","afi":"ipv4-unicast","min":N,"max":N,"only":["cidr"]}
    - route: {"type":"route","name":"...","node":"...","prefix":"cidr","protocol":"bgp|static","present":true|false,"active":true|false} (do NOT include next_hop or afi on route)
    - ping: {"type":"ping","name":"...","node":"...","source":"IP","target":"IP"}
-   - bgp_route: {"type":"bgp_route","name":"...","node":"...","prefix":"cidr","as_path":"...","next_hop":"..."} (do NOT include afi on bgp_route)
-   Optional "hold": 20 is only for post-convergence checks: present:false, bgp_route attributes, non-established session state, or max/exact prefix bounds. Omit hold on ordinary established sessions, route present:true, ping, and min-only prefix checks.
+   - bgp_route: {"type":"bgp_route","name":"...","node":"...","prefix":"cidr","as_path":"...","next_hop":"...","communities":["65000:100"],"without_communities":["65000:200"]} (all attribute keys optional; do NOT include afi on bgp_route; never combine present:false with attribute keys)
+   Optional "hold": 20 is only for post-convergence checks: present:false, bgp_route attributes (including communities), non-established session state, or max/exact prefix bounds. Omit hold on ordinary established sessions, route present:true, ping, and min-only prefix checks.
 2. Fault-injection scenarios use "scenario": {"name":"...","link_down":{"node":"...","interface":"..."},"checks":[...]}
    OR "scenario": {"name":"...","inject_routes":{...},"checks":[...]}, where inject_routes takes EXACTLY ONE of two forms (never both):
    - explicit routes: {"node":"...","prefixes":["cidr", ...],"as_path":[65400]}  (as_path optional)
@@ -127,13 +135,18 @@ Rules for Netdryrun v0.4.3 schema:
 3. Classify invariants that must hold BEFORE and AFTER the change as "protection".
    Classify explicitly authorized new outcomes (e.g. a customer prefix the ticket authorizes) as "desired_effect". A config statement's presence is not by itself evidence that every resulting route is authorized.
 4. If the ticket is vague or omits bounds, list open questions under "intent.ambiguities" instead of inventing unrequested policy relaxations.
-5. Prefer "route" presence/absence checks for reachability and propagation. Use "bgp_route" only when the ticket explicitly requires an exact AS path or next hop; do not invent those attributes.
+5. Prefer "route" presence/absence checks for reachability and propagation. Use "bgp_route" with "as_path" or "next_hop" only when the ticket explicitly requires an exact AS path or next hop; do not invent those attributes. Use "bgp_route" communities checks as described in rule 15.
 6. Use "ping" only when both source and target are explicit addresses in the ticket or topology summary. A newly advertised prefix does not imply that a host exists at .1 or any other address.
 7. When the diff removes, replaces, or relaxes an import filter, a prefix limit (including turning it into warning-only), or another safeguard, add a "protection" scenario (rule 2) that exercises that safeguard from the neighbor it protects against. Such scenarios are the only way to see a latent risk that is invisible in steady state. Routes outside an import filter do not exercise a prefix limit. Do not classify removal of a safeguard as a desired effect.
 8. For redistribution or new origination, only prefixes explicitly authorized by the ticket are desired effects. Add "protection" absence checks for other connected infrastructure or third-party prefixes identified by the topology. If ownership or the intended audience is unclear, flag an ambiguity rather than treating propagation as desired.
 9. Do not add disruptive link_down scenarios unless failover or link behavior is requested or directly affected by the diff.
 10. Every plan MUST include at least one steady-state "protection" check (Netdryrun v0.4.3 requires a non-empty top-level "checks" list).
-11. Keep checks focused and minimal (high signal, low token cost).`
+Baseline invariants: every plan includes the following steady-state "protection" checks, whatever the diff touches (a change can break something far from the lines it edits). They all run together in one shared baseline lab, so they are cheap.
+12. Sessions: one "bgp_session" check per BGP session listed in topology_summary (eBGP and iBGP, checked from our side), state established, unless the ticket explicitly asks to shut that session down.
+13. End-to-end propagation of the routes that exist today ("route", "protocol":"bgp", "present":true; omit "active"): each customer prefix and our own aggregate at the upstream and at the peer; the upstream's prefix, the peer's prefix and the default route at the customer.
+14. No transit and no leaks ("route", "protocol":"bgp", "present":false, "hold":20) at the upstream and at the peer: routes learned from the other external neighbor (the peer's prefix at the upstream, the upstream's prefix at the peer), the default route at the peer, every infrastructure /30 link and router loopback from topology_summary, and the third-party prefixes 1.1.1.0/24, 8.8.8.0/24 and 9.9.9.0/24.
+15. When the diff touches a route-map, send-community, next-hop-self, or any community setting: add "protection" "bgp_route" checks on the routers that receive the affected routes over iBGP or eBGP, with "communities" listing the tags our policy (topology_summary) says they must carry and "without_communities" listing tags they must not carry. Use only community values stated in topology_summary or the diff; if they are unknown, flag an ambiguity instead of inventing them.
+16. Beyond these baseline invariants, keep checks focused and minimal (high signal, low token cost).`
 
 const fixSystemPrompt = `You are ChangeTwin proposing a minimal FRR configuration fix for a failing validation check.
 STRICT INVARIANT: You are ONLY modifying router configs via search/replace or append edits. NEVER suggest weakening or modifying validation checks.
@@ -202,32 +215,52 @@ func ParsePlanOutput(raw, labFile string, timeout int) (Plan, error) {
 		return Plan{}, fmt.Errorf("planner produced zero candidate checks")
 	}
 
+	// One malformed item must not discard the whole plan: drop it, record why, keep the rest.
 	seenIDs := make(map[string]bool, len(resp.Items))
+	var valid []PlannedCheck
+	var rejected []RejectedItem
 	for i := range resp.Items {
 		normalizeIgnoredHold(&resp.Items[i])
 		normalizeInjectForm(&resp.Items[i])
 		item := resp.Items[i]
-		if strings.TrimSpace(item.ID) == "" {
-			return Plan{}, fmt.Errorf("item[%d]: id is required", i)
-		}
-		if seenIDs[item.ID] {
-			return Plan{}, fmt.Errorf("item[%d]: duplicate id %q", i, item.ID)
+		if reason := itemSchemaError(item, seenIDs); reason != "" {
+			rejected = append(rejected, RejectedItem{Item: item, Reason: fmt.Sprintf("item[%d]: %s", i, reason)})
+			continue
 		}
 		seenIDs[item.ID] = true
-		if item.Kind != schema.KindProtection && item.Kind != schema.KindDesiredEffect {
-			return Plan{}, fmt.Errorf("item[%d] (%s): invalid kind %q", i, item.ID, item.Kind)
+		valid = append(valid, item)
+	}
+	if len(valid) == 0 {
+		reasons := make([]string, len(rejected))
+		for i, r := range rejected {
+			reasons[i] = r.Reason
 		}
-		if err := item.Validate(); err != nil {
-			return Plan{}, fmt.Errorf("item[%d] (%s): %w", i, item.ID, err)
-		}
+		return Plan{Rejected: rejected}, fmt.Errorf("planner produced no valid candidate checks: %s", strings.Join(reasons, "; "))
 	}
 
 	return Plan{
-		LabFile: labFile,
-		Timeout: timeout,
-		Intent:  resp.Intent,
-		Items:   resp.Items,
+		LabFile:  labFile,
+		Timeout:  timeout,
+		Intent:   resp.Intent,
+		Items:    valid,
+		Rejected: rejected,
 	}, nil
+}
+
+func itemSchemaError(item PlannedCheck, seenIDs map[string]bool) string {
+	if strings.TrimSpace(item.ID) == "" {
+		return "id is required"
+	}
+	if seenIDs[item.ID] {
+		return fmt.Sprintf("duplicate id %q", item.ID)
+	}
+	if item.Kind != schema.KindProtection && item.Kind != schema.KindDesiredEffect {
+		return fmt.Sprintf("(%s): invalid kind %q", item.ID, item.Kind)
+	}
+	if err := item.Validate(); err != nil {
+		return fmt.Sprintf("(%s): %v", item.ID, err)
+	}
+	return ""
 }
 
 // ProposeConfigFix asks the LLM for targeted router config edits after localized check failures.
@@ -356,7 +389,8 @@ func normalizeCheckHold(check *schema.CheckSpec) {
 	case "route":
 		allowed = check.Present != nil && !*check.Present
 	case "bgp_route":
-		allowed = check.ASPath != "" || check.NextHop != ""
+		allowed = check.ASPath != "" || check.NextHop != "" || len(check.Communities) > 0 || len(check.WithoutCommunities) > 0 ||
+			(check.Present != nil && !*check.Present)
 	}
 	if !allowed {
 		check.Hold = 0

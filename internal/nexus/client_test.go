@@ -18,9 +18,19 @@ func TestConfigFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConfigFromEnv failed: %v", err)
 	}
-	if cfg.APIKey != "test-key" || cfg.BaseURL != "https://example.test/v1" || cfg.Model != "auto" || cfg.Timeout != 45*time.Second {
+	if cfg.APIKey != "test-key" || cfg.BaseURL != "https://example.test/v1" || cfg.Model != "auto" || cfg.Timeout != DefaultTimeout {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
+
+	t.Setenv("FIREWORKS_TIMEOUT_SECONDS", "600")
+	if cfg, err := ConfigFromEnv(); err != nil || cfg.Timeout != 600*time.Second {
+		t.Fatalf("timeout override not applied: %+v %v", cfg, err)
+	}
+	t.Setenv("FIREWORKS_TIMEOUT_SECONDS", "soon")
+	if _, err := ConfigFromEnv(); err == nil {
+		t.Fatal("invalid timeout must be an error")
+	}
+	t.Setenv("FIREWORKS_TIMEOUT_SECONDS", "")
 
 	t.Setenv("FIREWORKS_API_KEY", "")
 	if _, err := ConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "FIREWORKS_API_KEY") {
@@ -116,7 +126,29 @@ func TestCompleteTimeout(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "execute request") {
 		t.Fatalf("expected timeout error, got %v", err)
 	}
+	// Two attempts (one retry), each bounded by the 20ms client timeout.
 	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
 		t.Fatalf("client did not time out promptly: %v", elapsed)
+	}
+}
+
+func TestCompleteRetriesOnceAfterTimeout(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(250 * time.Millisecond):
+			}
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"m","choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer server.Close()
+	client := NewClient(Config{BaseURL: server.URL, Model: "auto", Timeout: 50 * time.Millisecond})
+	out, err := client.Complete(context.Background(), "", "")
+	if err != nil || out != "ok" || calls != 2 {
+		t.Fatalf("want success on retry, got out=%q err=%v calls=%d", out, err, calls)
 	}
 }

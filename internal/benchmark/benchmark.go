@@ -227,7 +227,8 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 		rec.KeptChecks = len(res.KeptChecks)
 		rec.RejectedChecks = len(res.BaselineAudits) - len(res.KeptChecks)
 		for _, audit := range res.BaselineAudits {
-			if strings.Contains(audit.Decision.Reason, "netdryrun validate rejected syntax") {
+			if strings.Contains(audit.Decision.Reason, "netdryrun validate rejected syntax") ||
+				strings.Contains(audit.Decision.Reason, "planner schema validation rejected") {
 				rec.SyntaxRejectedChecks++
 			}
 		}
@@ -318,7 +319,7 @@ func FormatScorecardMarkdown(title string, s Summary, records []CaseRecord) stri
 	fmt.Fprintf(&b, "- **Safe changes approved**: %d (false-blocked: %d)\n", s.TrueSafe, s.FalseBlocked)
 	fmt.Fprintf(&b, "- **Inconclusive / Error**: %d\n", s.InconclusiveOrError)
 	fmt.Fprintf(&b, "- **Breakdown**: %d inconclusive, %d no-valid-checks, %d execution errors\n", s.Inconclusive, s.NoValidChecks, s.ExecutionErrors)
-	fmt.Fprintf(&b, "- **Candidate checks rejected by netdryrun validate**: %d\n", s.SyntaxRejectedChecks)
+	fmt.Fprintf(&b, "- **Candidate checks rejected by schema/syntax gates**: %d\n", s.SyntaxRejectedChecks)
 	if s.RemediatedCount > 0 {
 		fmt.Fprintf(&b, "- **Caught & auto-remediated within 2 attempts**: %d\n", s.RemediatedCount)
 	}

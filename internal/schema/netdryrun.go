@@ -27,7 +27,10 @@ type CheckSpec struct {
 	Target   string   `json:"target,omitempty"`
 	ASPath   string   `json:"as_path,omitempty"`
 	NextHop  string   `json:"next_hop,omitempty"`
-	State    string   `json:"state,omitempty"`
+	// Communities / WithoutCommunities apply to bgp_route only (best-path attributes).
+	Communities        []string `json:"communities,omitempty"`
+	WithoutCommunities []string `json:"without_communities,omitempty"`
+	State              string   `json:"state,omitempty"`
 }
 
 // ScenarioSpec defines a fault-injection scenario (link_down or FRR inject_routes)

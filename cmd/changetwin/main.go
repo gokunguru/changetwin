@@ -21,7 +21,7 @@ import (
 
 const exitRateLimit = 10
 
-const defaultCorpusTopo = "ce1:eth1 (AS65100, 10.0.1.2) -- pe1:eth1 (AS65000, 10.0.1.1); pe1:eth2 (10.0.2.1) -- up1:eth1 (AS65200, 10.0.2.2); pe1:eth3 (10.0.3.1) ==iBGP== pe2:eth1 (AS65000, 10.0.3.2); pe2:eth2 (10.0.4.1) -- peer1:eth1 (AS65300, 10.0.4.2). Existing routes: ce1 is authorized for 10.100.0.0/16 and currently originates 10.100.0.0/24; up1 originates 203.0.113.0/24 and a default route; peer1 originates 198.51.100.0/24; AS65000 originates aggregate 192.0.2.0/24. Use eth1/eth2/eth3 for link_down; never eth0."
+const defaultCorpusTopo = "ce1:eth1 (AS65100, 10.0.1.2) -- pe1:eth1 (AS65000, 10.0.1.1); pe1:eth2 (10.0.2.1) -- up1:eth1 (AS65200, 10.0.2.2); pe1:eth3 (10.0.3.1) ==iBGP== pe2:eth1 (AS65000, 10.0.3.2); pe2:eth2 (10.0.4.1) -- peer1:eth1 (AS65300, 10.0.4.2). Existing routes: ce1 is authorized for 10.100.0.0/16 and currently originates 10.100.0.0/24; up1 originates 203.0.113.0/24 and a default route; peer1 originates 198.51.100.0/24; AS65000 originates aggregate 192.0.2.0/24. Infrastructure: links 10.0.1.0/30, 10.0.2.0/30, 10.0.3.0/30, 10.0.4.0/30; loopbacks pe1 10.255.0.1/32, pe2 10.255.0.2/32. Policy: routes from the customer are tagged 65000:100, from the upstream 65000:200, from the peer 65000:300; only 65000:100-tagged routes and our aggregate are exported to the upstream and the peer; the customer receives everything. Use eth1/eth2/eth3 for link_down; never eth0."
 
 func main() {
 	if len(os.Args) < 2 {

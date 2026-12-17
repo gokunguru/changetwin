@@ -229,3 +229,30 @@ Scenario: ce1 flood
 		t.Fatalf("real failure must stay a failure: %+v", res)
 	}
 }
+
+func TestRenderYAML_BGPRouteCommunitiesQuoted(t *testing.T) {
+	spec := schema.Spec{Lab: "topology.clab.yml", Timeout: 90, Checks: []schema.CheckSpec{{
+		Type: "bgp_route", Name: "pe2 customer route tagged", Node: "pe2", Prefix: "10.100.0.0/24",
+		Communities: []string{"65000:100"}, WithoutCommunities: []string{"65000:200", "no-export"},
+	}}}
+	out, err := RenderYAML(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`communities: ["65000:100"]`, `without_communities: ["65000:200", "no-export"]`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in:\n%s", want, out)
+		}
+	}
+	pFalse := false
+	bad := []schema.CheckSpec{
+		{Type: "bgp_route", Node: "pe2", Prefix: "10.100.0.0/24", Present: &pFalse, Communities: []string{"65000:100"}},
+		{Type: "bgp_route", Node: "pe2", Prefix: "10.100.0.0/24", Communities: []string{"65000:100"}, WithoutCommunities: []string{"65000:100"}},
+		{Type: "route", Node: "pe2", Prefix: "10.100.0.0/24", Protocol: "bgp", Communities: []string{"65000:100"}},
+	}
+	for i, chk := range bad {
+		if err := ValidateCheck(chk, "check"); err == nil {
+			t.Errorf("bad[%d] should be rejected: %+v", i, chk)
+		}
+	}
+}

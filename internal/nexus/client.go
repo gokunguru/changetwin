@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,13 +59,25 @@ func ConfigFromEnv() (Config, error) {
 	if model == "" {
 		model = "auto"
 	}
+	timeout := DefaultTimeout
+	if v := strings.TrimSpace(os.Getenv("FIREWORKS_TIMEOUT_SECONDS")); v != "" {
+		secs, err := strconv.Atoi(v)
+		if err != nil || secs <= 0 {
+			return Config{}, fmt.Errorf("invalid FIREWORKS_TIMEOUT_SECONDS %q", v)
+		}
+		timeout = time.Duration(secs) * time.Second
+	}
 	return Config{
 		APIKey:  key,
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		Model:   model,
-		Timeout: 45 * time.Second,
+		Timeout: timeout,
 	}, nil
 }
+
+// DefaultTimeout bounds one chat completion. Full plans (baseline invariants plus
+// change-specific checks) can take several minutes of generation on open-weights models.
+const DefaultTimeout = 300 * time.Second
 
 // Client calls the Fireworks OpenAI-compatible chat completions API.
 type Client struct {
@@ -75,7 +89,7 @@ type Client struct {
 func NewClient(cfg Config) *Client {
 	timeout := cfg.Timeout
 	if timeout <= 0 {
-		timeout = 45 * time.Second
+		timeout = DefaultTimeout
 	}
 	return &Client{
 		cfg:  cfg,
@@ -143,6 +157,15 @@ func (c *Client) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.http.Do(req)
+	if err != nil && isTimeout(err) && ctx.Err() == nil {
+		// One retry for a slow generation; the request is idempotent (temperature 0).
+		retry, rerr := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
+		if rerr != nil {
+			return "", schema.NexusUsage{}, fmt.Errorf("create retry request: %w", rerr)
+		}
+		retry.Header = req.Header.Clone()
+		resp, err = c.http.Do(retry)
+	}
 	if err != nil {
 		return "", schema.NexusUsage{}, fmt.Errorf("execute request: %w", err)
 	}
@@ -178,4 +201,9 @@ func (c *Client) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt
 		TotalTokens:      parsed.Usage.TotalTokens,
 	}
 	return parsed.Choices[0].Message.Content, usage, nil
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }

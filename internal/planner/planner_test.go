@@ -178,7 +178,6 @@ func TestParsePlanOutput_RejectsInvalidPlans(t *testing.T) {
 	}{
 		{"no json", "sorry I cannot do that"},
 		{"empty items", `{"intent":{"summary":"x"},"items":[]}`},
-		{"duplicate id", `{"intent":{},"items":[{"id":"a","kind":"protection","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}},{"id":"a","kind":"protection","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}}]}`},
 		{"bad kind", `{"intent":{},"items":[{"id":"a","kind":"guess","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}}]}`},
 		{"invalid check missing prefix", `{"intent":{},"items":[{"id":"a","kind":"protection","check":{"type":"route","node":"pe1","protocol":"bgp"}}]}`},
 	}
@@ -310,12 +309,47 @@ func TestParsePlanOutput_NormalizesMixedInjectForm(t *testing.T) {
 }
 
 func TestPlannerPrompt_InjectRoutesGuidance(t *testing.T) {
-	for _, want := range []string{"EXACTLY ONE of two forms", "must NOT be a prefix the sender already originates", "never the router whose policy is under test", "warning-only", "Never put checks on the router that enforces the limit"} {
+	for _, want := range []string{"EXACTLY ONE of two forms", "must NOT be a prefix the sender already originates", "never the router whose policy is under test", "warning-only", "Never put checks on the router that enforces the limit", "Sessions: one \"bgp_session\" check per BGP session", "No transit and no leaks", "without_communities"} {
 		if !strings.Contains(plannerSystemPrompt, want) {
 			t.Errorf("planner prompt missing inject_routes guidance %q", want)
 		}
 	}
 	if strings.Contains(plannerSystemPrompt, `"count":N,"from":"cidr","prefixes"`) {
 		t.Errorf("planner prompt still shows count and prefixes in one inject_routes object")
+	}
+}
+
+func TestParsePlanOutput_DropsOnlyInvalidItems(t *testing.T) {
+	// Item 2 reproduces a real Nexus output: inject_routes with neither count nor prefixes.
+	raw := `{"intent":{},"items":[
+		{"id":"a","kind":"protection","check":{"type":"bgp_session","node":"pe1","neighbor":"10.0.1.2"}},
+		{"id":"a","kind":"protection","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}},
+		{"id":"growth","kind":"desired_effect","scenario":{"name":"g","inject_routes":{"node":"ce1"},"checks":[{"type":"route","node":"pe1","prefix":"10.100.10.0/24","protocol":"bgp"}]}},
+		{"id":"guess","kind":"maybe","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}},
+		{"id":"tags","kind":"protection","check":{"type":"bgp_route","node":"pe2","prefix":"10.100.0.0/24","communities":["65000:100"],"without_communities":["65000:200"]}}
+	]}`
+	plan, err := ParsePlanOutput(raw, "topology.clab.yml", 180)
+	if err != nil {
+		t.Fatalf("valid items must survive: %v", err)
+	}
+	if len(plan.Items) != 2 || plan.Items[0].ID != "a" || plan.Items[1].ID != "tags" {
+		t.Fatalf("unexpected kept items: %+v", plan.Items)
+	}
+	if len(plan.Rejected) != 3 {
+		t.Fatalf("want 3 rejected items, got %+v", plan.Rejected)
+	}
+	for _, want := range []string{"duplicate id", "requires either count or prefixes", "invalid kind"} {
+		found := false
+		for _, r := range plan.Rejected {
+			if strings.Contains(r.Reason, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no rejection reason mentions %q: %+v", want, plan.Rejected)
+		}
+	}
+	if _, err := ParsePlanOutput(`{"intent":{},"items":[{"id":"x","kind":"guess","check":{"type":"route","node":"pe1","prefix":"10.0.0.0/8","protocol":"bgp"}}]}`, "", 0); err == nil {
+		t.Fatal("a plan with no valid item must still be an error")
 	}
 }

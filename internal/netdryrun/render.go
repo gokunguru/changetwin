@@ -106,6 +106,22 @@ func ValidateCheck(chk schema.CheckSpec, where string) error {
 		if strings.TrimSpace(chk.Prefix) == "" {
 			return fmt.Errorf("%s (bgp_route): prefix is required", where)
 		}
+		hasAttr := chk.ASPath != "" || chk.NextHop != "" || len(chk.Communities) > 0 || len(chk.WithoutCommunities) > 0
+		if chk.Present != nil && !*chk.Present && hasAttr {
+			return fmt.Errorf("%s (bgp_route): present: false cannot be combined with attribute keys", where)
+		}
+		seen := make(map[string]bool, len(chk.Communities))
+		for _, c := range chk.Communities {
+			seen[strings.TrimSpace(c)] = true
+		}
+		for _, c := range chk.WithoutCommunities {
+			if seen[strings.TrimSpace(c)] {
+				return fmt.Errorf("%s (bgp_route): community %q is in both communities and without_communities", where, c)
+			}
+		}
+	}
+	if chk.Type != "bgp_route" && (len(chk.Communities) > 0 || len(chk.WithoutCommunities) > 0) {
+		return fmt.Errorf("%s (%s): communities/without_communities are only valid on bgp_route", where, chk.Type)
 	}
 	return nil
 }
@@ -233,6 +249,21 @@ func writeCheckYAML(b *strings.Builder, chk schema.CheckSpec, indent string) {
 	if chk.State != "" {
 		b.WriteString(fmt.Sprintf("%sstate: %s\n", sub, yamlScalar(chk.State)))
 	}
+	if len(chk.Communities) > 0 {
+		b.WriteString(fmt.Sprintf("%scommunities: %s\n", sub, quotedFlowList(chk.Communities)))
+	}
+	if len(chk.WithoutCommunities) > 0 {
+		b.WriteString(fmt.Sprintf("%swithout_communities: %s\n", sub, quotedFlowList(chk.WithoutCommunities)))
+	}
+}
+
+// quotedFlowList always quotes items: YAML 1.1 reads an unquoted 65000:100 as a base-60 number.
+func quotedFlowList(items []string) string {
+	q := make([]string, len(items))
+	for i, it := range items {
+		q[i] = fmt.Sprintf("%q", strings.TrimSpace(it))
+	}
+	return "[" + strings.Join(q, ", ") + "]"
 }
 
 func yamlScalar(v string) string {

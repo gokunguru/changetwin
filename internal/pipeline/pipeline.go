@@ -170,12 +170,20 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	}
 
 	out.Intent = plan.Intent
+	schemaRejected := make([]BaselineAudit, 0, len(plan.Rejected))
+	for _, r := range plan.Rejected {
+		schemaRejected = append(schemaRejected, BaselineAudit{
+			Check:    r.Item,
+			Verdict:  schema.VerdictNotTested,
+			Decision: filter.Decision{CheckID: r.Item.ID, Keep: false, Reason: "planner schema validation rejected item: " + r.Reason},
+		})
+	}
 
 	kept, audits, err := o.filterChecks(ctx, baseWork, plan.LabFile, plan.Timeout, plan.Items)
 	if err != nil {
 		return Result{}, err
 	}
-	out.BaselineAudits = audits
+	out.BaselineAudits = append(schemaRejected, audits...)
 	out.KeptChecks = kept
 	guards := differentialGuardScenarios(kept, audits)
 	for name := range guards {
