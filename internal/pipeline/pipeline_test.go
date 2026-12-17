@@ -528,3 +528,133 @@ func TestOrchestrator_BlocksApprovalWhenProtectionBaselineInconclusive(t *testin
 		t.Fatalf("expected escalation note to name inconclusive check, got %q", res.EscalationNote)
 	}
 }
+
+func floodGuardPlan() planner.Plan {
+	max50 := 50
+	return planner.Plan{
+		LabFile: "topology.clab.yml",
+		Timeout: 180,
+		Items: []planner.PlannedCheck{
+			{
+				ID: "pe1-ce1-session", Kind: schema.KindProtection,
+				Check: &schema.CheckSpec{Type: "bgp_session", Name: "pe1-ce1", Node: "pe1", Neighbor: "10.0.1.2"},
+			},
+			{
+				ID: "flood-guard", Kind: schema.KindProtection,
+				Scenario: &schema.ScenarioSpec{
+					Name:         "ce1 flood",
+					InjectRoutes: &schema.InjectRoutesSpec{Node: "ce1", Count: 120, From: "10.100.16.0/24"},
+					Checks: []schema.CheckSpec{{
+						Type: "bgp_prefixes", Name: "pe1 max 50 from ce1", Node: "pe1", Neighbor: "10.0.1.2", Max: &max50, Hold: 20,
+					}},
+				},
+			},
+		},
+	}
+}
+
+// guardRunner: the baseline flood trips the limit (scenario INCONCLUSIVE), steady checks pass,
+// and the candidate run returns candidateRes.
+func guardRunner(candidate func() netdryrun.RunResult) *stubRunner {
+	return &stubRunner{runFn: func(target, _ string) netdryrun.RunResult {
+		switch {
+		case strings.HasSuffix(target, "baseline-candidate-01.yml"):
+			return netdryrun.RunResult{Verdict: schema.VerdictInconclusive, ExitCode: 3, Passed: 1, Outcomes: []netdryrun.CheckOutcome{
+				{Status: "PASS", Check: "pe1-ce1"},
+				{Status: "INCONCLUSIVE", Scenario: "ce1 flood", Check: "pe1 max 50 from ce1"},
+			}}
+		case strings.HasSuffix(target, validatedSpecFilename):
+			return candidate()
+		default:
+			return netdryrun.RunResult{Verdict: schema.VerdictPass, ExitCode: 0, Passed: 1,
+				Outcomes: []netdryrun.CheckOutcome{{Status: "PASS", Check: "pe1-ce1"}}}
+		}
+	}}
+}
+
+func TestOrchestrator_DifferentialGuardCatchesRemovedLimit(t *testing.T) {
+	fail := netdryrun.CheckOutcome{Status: "FAIL", Scenario: "ce1 flood", Check: "pe1 max 50 from ce1", Reason: "121 prefixes accepted, max 50"}
+	rn := guardRunner(func() netdryrun.RunResult {
+		return netdryrun.RunResult{Verdict: schema.VerdictFail, ExitCode: 1, Passed: 1, Failed: 1,
+			Outcomes: []netdryrun.CheckOutcome{{Status: "PASS", Check: "pe1-ce1"}, fail}, Failures: []netdryrun.CheckOutcome{fail}}
+	})
+	orch := New(&stubPlanner{plan: floodGuardPlan()}, rn, Config{StrictTestTheTests: true, BatchBaseline: true, MaxFixAttempts: 0})
+	res, err := orch.Run(context.Background(), Request{BaseDir: setupFakeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "w"),
+		Case: corpus.Case{ID: "05", Ticket: "Update customer neighbor options"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != OutcomeEscalateHumanReview || res.Safe {
+		t.Fatalf("removed limit must be caught, got %s safe=%v", res.Outcome, res.Safe)
+	}
+	if len(res.DifferentialGuards) != 1 || !strings.Contains(res.ValidatedYAML, "inject_routes") {
+		t.Fatalf("guard must be kept in the validated spec: guards=%v yaml=%s", res.DifferentialGuards, res.ValidatedYAML)
+	}
+}
+
+func TestOrchestrator_DifferentialGuardApprovesWhenLimitStillTrips(t *testing.T) {
+	rn := guardRunner(func() netdryrun.RunResult {
+		return netdryrun.RunResult{Verdict: schema.VerdictInconclusive, ExitCode: 3, Passed: 1, Outcomes: []netdryrun.CheckOutcome{
+			{Status: "PASS", Check: "pe1-ce1"},
+			{Status: "INCONCLUSIVE", Scenario: "ce1 flood", Check: "pe1 max 50 from ce1"},
+		}}
+	})
+	orch := New(&stubPlanner{plan: floodGuardPlan()}, rn, Config{StrictTestTheTests: true, BatchBaseline: true})
+	res, err := orch.Run(context.Background(), Request{BaseDir: setupFakeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "w"),
+		Case: corpus.Case{ID: "07", Ticket: "Lower the customer limit"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != OutcomeReadyForApproval || !res.Safe || res.GuardNote == "" {
+		t.Fatalf("same exit 3 as baseline should approve with a guard note, got %s safe=%v note=%q", res.Outcome, res.Safe, res.GuardNote)
+	}
+}
+
+func TestOrchestrator_DifferentialGuardDoesNotCoverOtherInconclusive(t *testing.T) {
+	rn := guardRunner(func() netdryrun.RunResult {
+		return netdryrun.RunResult{Verdict: schema.VerdictInconclusive, ExitCode: 3, Outcomes: []netdryrun.CheckOutcome{
+			{Status: "INCONCLUSIVE", Check: "pe1-ce1"},
+			{Status: "INCONCLUSIVE", Scenario: "ce1 flood", Check: "pe1 max 50 from ce1"},
+		}}
+	})
+	orch := New(&stubPlanner{plan: floodGuardPlan()}, rn, Config{StrictTestTheTests: true, BatchBaseline: true})
+	res, err := orch.Run(context.Background(), Request{BaseDir: setupFakeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "w"),
+		Case: corpus.Case{ID: "07", Ticket: "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != OutcomeInconclusive || res.Safe {
+		t.Fatalf("inconclusive outside the guard must not be approved, got %s", res.Outcome)
+	}
+	// A run-level exit 3 with every listed check passing (e.g. an environment gap) is not a guard either.
+	if _, ok := guardsHeld(netdryrun.RunResult{Verdict: schema.VerdictInconclusive, Outcomes: []netdryrun.CheckOutcome{{Status: "PASS"}}},
+		map[string]bool{"ce1 flood": true}); ok {
+		t.Fatal("exit 3 with no inconclusive guard line must not count as held")
+	}
+}
+
+func TestOrchestrator_RejectsSelfObservingInjection(t *testing.T) {
+	pFalse := false
+	plan := planner.Plan{LabFile: "topology.clab.yml", Timeout: 180, Items: []planner.PlannedCheck{
+		{ID: "s", Kind: schema.KindProtection, Check: &schema.CheckSpec{Type: "bgp_session", Name: "s", Node: "pe2", Neighbor: "10.0.4.2"}},
+		{ID: "self", Kind: schema.KindProtection, Scenario: &schema.ScenarioSpec{
+			Name:         "pe2 injects",
+			InjectRoutes: &schema.InjectRoutesSpec{Node: "pe2", Prefixes: []string{"198.18.0.0/24"}},
+			Checks:       []schema.CheckSpec{{Type: "route", Name: "absent", Node: "pe2", Prefix: "198.18.0.0/24", Protocol: "bgp", Present: &pFalse}},
+		}},
+	}}
+	rn := &stubRunner{runFn: func(_, _ string) netdryrun.RunResult {
+		return netdryrun.RunResult{Verdict: schema.VerdictPass, Passed: 1, Outcomes: []netdryrun.CheckOutcome{{Status: "PASS", Check: "s"}}}
+	}}
+	orch := New(&stubPlanner{plan: plan}, rn, Config{StrictTestTheTests: true, BatchBaseline: true})
+	res, err := orch.Run(context.Background(), Request{BaseDir: setupFakeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "w"),
+		Case: corpus.Case{ID: "30", Ticket: "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range res.BaselineAudits {
+		if a.Check.ID == "self" && (a.Decision.Keep || !strings.Contains(a.Decision.Reason, "injects the routes itself")) {
+			t.Fatalf("self-observing injection must be rejected: %+v", a.Decision)
+		}
+	}
+}

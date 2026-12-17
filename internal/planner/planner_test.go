@@ -278,3 +278,44 @@ func TestSmokePlans_ValidateAll(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePlanOutput_NormalizesMixedInjectForm(t *testing.T) {
+	// Shapes taken from real Nexus plans that `netdryrun validate` refused
+	// ("inject_routes needs either prefixes or count").
+	raw := `{"intent":{},"items":[
+		{"id":"session","kind":"protection","check":{"type":"bgp_session","node":"pe2","neighbor":"10.0.4.2"}},
+		{"id":"filter-guard","kind":"protection","scenario":{"name":"peer leaks","inject_routes":{"node":"peer1","count":3,"from":"198.18.0.0/24","prefixes":["198.18.0.0/24","8.8.8.0/24"],"as_path":[65300]},
+		 "checks":[{"type":"route","node":"pe2","prefix":"8.8.8.0/24","protocol":"bgp","present":false,"hold":20}]}},
+		{"id":"flood-guard","kind":"protection","scenario":{"name":"ce1 flood","inject_routes":{"node":"ce1","count":120,"from":"10.100.16.0/24","prefixes":["10.100.1.0/24"]},
+		 "checks":[{"type":"bgp_prefixes","node":"pe1","neighbor":"10.0.1.2","max":50,"hold":20}]}}
+	]}`
+	plan, err := ParsePlanOutput(raw, "topology.clab.yml", 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filterInj := plan.Items[1].Scenario.InjectRoutes
+	if filterInj.Count != 0 || filterInj.From != "" || len(filterInj.Prefixes) != 2 || len(filterInj.ASPath) != 1 {
+		t.Fatalf("filter guard should keep explicit prefixes only: %+v", filterInj)
+	}
+	floodInj := plan.Items[2].Scenario.InjectRoutes
+	if floodInj.Count != 120 || floodInj.From != "10.100.16.0/24" || len(floodInj.Prefixes) != 0 {
+		t.Fatalf("flood guard should keep count/from only: %+v", floodInj)
+	}
+	if !strings.Contains(plan.Items[1].Rationale, "normalized") || !strings.Contains(plan.Items[2].Rationale, "normalized") {
+		t.Fatalf("normalization must be recorded in rationale: %q / %q", plan.Items[1].Rationale, plan.Items[2].Rationale)
+	}
+	if strings.Contains(plan.Items[0].Rationale, "normalized") {
+		t.Fatalf("steady-state item must not be touched")
+	}
+}
+
+func TestPlannerPrompt_InjectRoutesGuidance(t *testing.T) {
+	for _, want := range []string{"EXACTLY ONE of two forms", "must NOT be a prefix the sender already originates", "never the router whose policy is under test", "warning-only", "Never put checks on the router that enforces the limit"} {
+		if !strings.Contains(plannerSystemPrompt, want) {
+			t.Errorf("planner prompt missing inject_routes guidance %q", want)
+		}
+	}
+	if strings.Contains(plannerSystemPrompt, `"count":N,"from":"cidr","prefixes"`) {
+		t.Errorf("planner prompt still shows count and prefixes in one inject_routes object")
+	}
+}

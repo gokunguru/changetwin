@@ -12,6 +12,9 @@ import (
 type BaselineResult struct {
 	Check           schema.CandidateCheck
 	BaselineVerdict schema.Verdict
+	// InjectScenario is true when the candidate is an inject_routes fault scenario
+	// (a neighbor misbehaves on purpose) rather than a steady-state check.
+	InjectScenario bool
 }
 
 // Decision records why a candidate check was kept or rejected before running on the proposed config.
@@ -19,6 +22,12 @@ type Decision struct {
 	CheckID string
 	Keep    bool
 	Reason  string
+	// DifferentialGuard marks a protection inject_routes scenario that was INCONCLUSIVE
+	// (exit 3) on the pre-change baseline because a working safeguard (for example a
+	// maximum-prefix limit) reset the session under the injected load. After the change it
+	// counts only by comparison: a real FAIL proves the safeguard is gone, and the same
+	// INCONCLUSIVE as the baseline shows it still trips. It can never turn a FAIL into a PASS.
+	DifferentialGuard bool `json:",omitempty"`
 }
 
 // EvaluateBaseline enforces the core ChangeTwin invariant:
@@ -32,6 +41,14 @@ func EvaluateBaseline(res BaselineResult) Decision {
 				CheckID: res.Check.ID,
 				Keep:    true,
 				Reason:  "protection invariant holds on pre-change baseline",
+			}
+		}
+		if res.InjectScenario && res.BaselineVerdict == schema.VerdictInconclusive {
+			return Decision{
+				CheckID:           res.Check.ID,
+				Keep:              true,
+				DifferentialGuard: true,
+				Reason:            "differential guard: injected routes trip a safeguard on the pre-change baseline (exit 3); after the change a FAIL proves the safeguard is gone, the same exit 3 shows it still holds",
 			}
 		}
 		return Decision{

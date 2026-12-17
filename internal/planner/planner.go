@@ -116,15 +116,20 @@ Rules for Netdryrun v0.4.3 schema:
    - bgp_route: {"type":"bgp_route","name":"...","node":"...","prefix":"cidr","as_path":"...","next_hop":"..."} (do NOT include afi on bgp_route)
    Optional "hold": 20 is only for post-convergence checks: present:false, bgp_route attributes, non-established session state, or max/exact prefix bounds. Omit hold on ordinary established sessions, route present:true, ping, and min-only prefix checks.
 2. Fault-injection scenarios use "scenario": {"name":"...","link_down":{"node":"...","interface":"..."},"checks":[...]}
-   OR "inject_routes": {"node":"...","count":N,"from":"cidr","prefixes":["cidr"],"as_path":[65400]}.
+   OR "scenario": {"name":"...","inject_routes":{...},"checks":[...]}, where inject_routes takes EXACTLY ONE of two forms (never both):
+   - explicit routes: {"node":"...","prefixes":["cidr", ...],"as_path":[65400]}  (as_path optional)
+   - volume flood:    {"node":"...","count":N,"from":"cidr"}  announces N consecutive prefixes, ALL with the length of "from", starting at "from".
+     "from" must be a /24 (IPv4) inside the sender's authorized allocation and must NOT be a prefix the sender already originates (e.g. 10.100.16.0/24, not 10.100.0.0/16 and not 10.100.0.0/24).
+   The injecting "node" is the external NEIGHBOR that misbehaves (an FRR customer, peer or upstream router), never the router whose policy is under test, and the scenario's checks must be on OTHER nodes: a node always sees its own injected routes.
    For link_down, ONLY use exact data-plane interface names from topology_summary (e.g. eth1, eth2, eth3 — never eth0 management).
-   When testing missing import filters or max-prefix safeguards via inject_routes, assert unauthorized prefixes stay absent ("route" with "present":false).
+   Import-filter guard: inject explicit prefixes the neighbor must not send (a third-party /24, a more-specific of another customer, a default) and assert on the receiving router: "route" "present":false for each, and/or "bgp_prefixes" from that neighbor with "max" equal to what it is authorized to send.
+   Prefix-limit guard: one dedicated scenario with a volume flood of at least twice the largest limit before or after the change, whose ONLY checks are "bgp_prefixes" with "max" on DOWNSTREAM routers (for example the upstream and the peer, counting what they receive from our edge routers: their current count plus the limit in force after the change). Never put checks on the router that enforces the limit: the limit resets that router's session, and Netdryrun then cannot evaluate any check on it. A working limit makes the whole scenario inconclusive: that is expected; keep other checks out of that scenario.
 3. Classify invariants that must hold BEFORE and AFTER the change as "protection".
    Classify explicitly authorized new outcomes (e.g. a customer prefix the ticket authorizes) as "desired_effect". A config statement's presence is not by itself evidence that every resulting route is authorized.
 4. If the ticket is vague or omits bounds, list open questions under "intent.ambiguities" instead of inventing unrequested policy relaxations.
 5. Prefer "route" presence/absence checks for reachability and propagation. Use "bgp_route" only when the ticket explicitly requires an exact AS path or next hop; do not invent those attributes.
 6. Use "ping" only when both source and target are explicit addresses in the ticket or topology summary. A newly advertised prefix does not imply that a host exists at .1 or any other address.
-7. When the diff removes or relaxes a filter, prefix limit, or other safeguard, add a "protection" scenario that injects representative unauthorized routes and asserts they remain absent or bounded. For a prefix-limit guard, inject more routes than the limit from the neighbor's authorized allocation; routes outside an import filter do not exercise the limit. Do not classify removal of a safeguard as a desired effect.
+7. When the diff removes, replaces, or relaxes an import filter, a prefix limit (including turning it into warning-only), or another safeguard, add a "protection" scenario (rule 2) that exercises that safeguard from the neighbor it protects against. Such scenarios are the only way to see a latent risk that is invisible in steady state. Routes outside an import filter do not exercise a prefix limit. Do not classify removal of a safeguard as a desired effect.
 8. For redistribution or new origination, only prefixes explicitly authorized by the ticket are desired effects. Add "protection" absence checks for other connected infrastructure or third-party prefixes identified by the topology. If ownership or the intended audience is unclear, flag an ambiguity rather than treating propagation as desired.
 9. Do not add disruptive link_down scenarios unless failover or link behavior is requested or directly affected by the diff.
 10. Every plan MUST include at least one steady-state "protection" check (Netdryrun v0.4.3 requires a non-empty top-level "checks" list).
@@ -198,8 +203,10 @@ func ParsePlanOutput(raw, labFile string, timeout int) (Plan, error) {
 	}
 
 	seenIDs := make(map[string]bool, len(resp.Items))
-	for i, item := range resp.Items {
+	for i := range resp.Items {
 		normalizeIgnoredHold(&resp.Items[i])
+		normalizeInjectForm(&resp.Items[i])
+		item := resp.Items[i]
 		if strings.TrimSpace(item.ID) == "" {
 			return Plan{}, fmt.Errorf("item[%d]: id is required", i)
 		}
@@ -279,6 +286,48 @@ func (p *Planner) ProposeConfigFixWithUsage(ctx context.Context, ticket, topolog
 		}
 	}
 	return ConfigFix{Summary: resp.Summary, Edits: resp.Edits, Usage: usage}, nil
+}
+
+// normalizeInjectForm resolves an inject_routes block that mixes Netdryrun's two
+// mutually exclusive forms ({node, prefixes} and {node, count, from}), which
+// `netdryrun validate` refuses. When a scenario check names one of the explicit
+// prefixes, the explicit list is what the scenario tests and count/from are dropped;
+// otherwise the count form (a volume test such as a prefix-limit flood) is kept and
+// the explicit list is dropped. The choice is recorded in the item's rationale.
+func normalizeInjectForm(item *PlannedCheck) {
+	if item.Scenario == nil || item.Scenario.InjectRoutes == nil {
+		return
+	}
+	inj := item.Scenario.InjectRoutes
+	if len(inj.Prefixes) == 0 || inj.Count <= 0 {
+		return
+	}
+	named := make(map[string]bool, len(inj.Prefixes))
+	for _, p := range inj.Prefixes {
+		named[strings.TrimSpace(p)] = true
+	}
+	keepPrefixes := false
+	for _, chk := range item.Scenario.Checks {
+		if named[strings.TrimSpace(chk.Prefix)] {
+			keepPrefixes = true
+			break
+		}
+		for _, o := range chk.Only {
+			if named[strings.TrimSpace(o)] {
+				keepPrefixes = true
+				break
+			}
+		}
+	}
+	var note string
+	if keepPrefixes || strings.TrimSpace(inj.From) == "" {
+		inj.Count, inj.From = 0, ""
+		note = "[normalized: inject_routes mixed prefixes and count; kept the explicit prefixes the checks name]"
+	} else {
+		inj.Prefixes = nil
+		note = "[normalized: inject_routes mixed prefixes and count; kept count/from as a volume test]"
+	}
+	item.Rationale = strings.TrimSpace(item.Rationale + " " + note)
 }
 
 // normalizeIgnoredHold removes hold only where Netdryrun v0.4.3 reports that it

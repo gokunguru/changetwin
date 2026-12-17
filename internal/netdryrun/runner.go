@@ -41,11 +41,11 @@ func (OSExecutor) Run(ctx context.Context, name string, args ...string) (string,
 
 // CheckOutcome captures a single parsed [PASS] / [FAIL] / [INCONCLUSIVE] check line.
 type CheckOutcome struct {
-	Status      string `json:"status"`
-	Scenario    string `json:"scenario,omitempty"`
-	Check       string `json:"check"`
-	Reason      string `json:"reason"`
-	RawLine     string `json:"raw_line"`
+	Status   string `json:"status"`
+	Scenario string `json:"scenario,omitempty"`
+	Check    string `json:"check"`
+	Reason   string `json:"reason"`
+	RawLine  string `json:"raw_line"`
 }
 
 // RunResult summarizes a Netdryrun run/check execution and exposes localized failures.
@@ -80,6 +80,11 @@ func ParseOutput(output string, exitCode int) RunResult {
 			Check:    strings.TrimSpace(m[3]),
 			Reason:   strings.TrimSpace(m[4]),
 			RawLine:  strings.TrimSpace(line),
+		}
+		// Netdryrun 0.4.3 prints a check it could not prove as "[FAIL] ... -- inconclusive: ..."
+		// and exits 3. It is not a failure of the network under test.
+		if outcome.Status == "FAIL" && strings.HasPrefix(strings.ToLower(outcome.Reason), "inconclusive:") {
+			outcome.Status = "INCONCLUSIVE"
 		}
 		res.Outcomes = append(res.Outcomes, outcome)
 		switch outcome.Status {

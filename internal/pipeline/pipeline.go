@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/gokunguru/changetwin/internal/corpus"
@@ -95,6 +96,8 @@ type Result struct {
 	InitialCandidateResult netdryrun.RunResult    `json:"initial_candidate_result"`
 	CandidateResult        netdryrun.RunResult    `json:"candidate_result"`
 	FixAttempts            []FixAttempt           `json:"fix_attempts,omitempty"`
+	DifferentialGuards     []string               `json:"differential_guards,omitempty"`
+	GuardNote              string                 `json:"guard_note,omitempty"`
 	NexusCalls             []schema.NexusUsage    `json:"nexus_calls,omitempty"`
 	EscalationNote         string                 `json:"escalation_note,omitempty"`
 }
@@ -174,6 +177,11 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	out.BaselineAudits = audits
 	out.KeptChecks = kept
+	guards := differentialGuardScenarios(kept, audits)
+	for name := range guards {
+		out.DifferentialGuards = append(out.DifferentialGuards, name)
+	}
+	sort.Strings(out.DifferentialGuards)
 
 	hasSteadyState := false
 	for _, k := range kept {
@@ -219,6 +227,11 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	out.InitialCandidateResult = candRes
 	out.CandidateResult = candRes
 
+	if note, ok := guardsHeld(candRes, guards); ok {
+		out.GuardNote = note
+		o.approveOutcome(&out, audits, false)
+		return out, nil
+	}
 	switch candRes.Verdict {
 	case schema.VerdictPass:
 		o.approveOutcome(&out, audits, false)
@@ -304,6 +317,11 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 			o.approveOutcome(&out, audits, true)
 			return out, nil
 		}
+		if note, ok := guardsHeld(fixRes, guards); ok {
+			out.GuardNote = note
+			o.approveOutcome(&out, audits, true)
+			return out, nil
+		}
 	}
 
 	out.Outcome = OutcomeEscalateHumanReview
@@ -342,6 +360,14 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 
 	for i, item := range ordered {
 		if item.Check != nil && o.cfg.BatchBaseline && o.cfg.StrictTestTheTests {
+			continue
+		}
+		if reason := selfObservingInjection(item); reason != "" {
+			audits = append(audits, BaselineAudit{
+				Check:    item,
+				Verdict:  schema.VerdictNotTested,
+				Decision: filter.Decision{CheckID: item.ID, Keep: false, Reason: reason},
+			})
 			continue
 		}
 		if item.Scenario != nil && anchor == nil {
@@ -400,7 +426,15 @@ func (o *Orchestrator) filterChecks(ctx context.Context, baseWork, labFile strin
 		decision := filter.EvaluateBaseline(filter.BaselineResult{
 			Check:           cand,
 			BaselineVerdict: res.Verdict,
+			InjectScenario:  item.Scenario != nil && item.Scenario.InjectRoutes != nil,
 		})
+		if decision.DifferentialGuard && !onlyScenarioInconclusive(res, item.Scenario.Name) {
+			decision = filter.Decision{
+				CheckID: item.ID,
+				Keep:    false,
+				Reason:  "rejected scenario: baseline exit 3 was not confined to the scenario's own checks",
+			}
+		}
 		audits = append(audits, BaselineAudit{
 			Check:    item,
 			Verdict:  res.Verdict,
@@ -552,6 +586,81 @@ func outcomeStatusToVerdict(status string) schema.Verdict {
 	}
 }
 
+// selfObservingInjection rejects an inject_routes scenario that asserts on the
+// injecting node itself: Netdryrun installs the injected routes on that node, so it
+// always "has" them and the check cannot test any policy. Returns "" when the scenario is fine.
+func selfObservingInjection(item planner.PlannedCheck) string {
+	if item.Scenario == nil || item.Scenario.InjectRoutes == nil {
+		return ""
+	}
+	node := strings.TrimSpace(item.Scenario.InjectRoutes.Node)
+	for _, chk := range item.Scenario.Checks {
+		if strings.TrimSpace(chk.Node) == node {
+			return fmt.Sprintf("rejected scenario: checks node %s, which injects the routes itself; inject from the neighbor and check the receiving routers", node)
+		}
+	}
+	return ""
+}
+
+// onlyScenarioInconclusive reports whether an exit-3 run is explained entirely by the
+// named scenario: at least one of its checks is INCONCLUSIVE, every check outside it
+// passed, and nothing failed or went untested.
+func onlyScenarioInconclusive(res netdryrun.RunResult, scenario string) bool {
+	return confinedInconclusive(res, map[string]bool{scenario: true})
+}
+
+func confinedInconclusive(res netdryrun.RunResult, scenarios map[string]bool) bool {
+	if res.Verdict != schema.VerdictInconclusive || len(res.Outcomes) == 0 || len(scenarios) == 0 {
+		return false
+	}
+	inconclusive := 0
+	for _, oc := range res.Outcomes {
+		switch oc.Status {
+		case "PASS":
+		case "INCONCLUSIVE":
+			if !scenarios[oc.Scenario] {
+				return false
+			}
+			inconclusive++
+		default:
+			return false
+		}
+	}
+	return inconclusive > 0
+}
+
+// differentialGuardScenarios returns the scenario names of kept differential guards.
+func differentialGuardScenarios(kept []planner.PlannedCheck, audits []BaselineAudit) map[string]bool {
+	guardIDs := make(map[string]bool)
+	for _, a := range audits {
+		if a.Decision.Keep && a.Decision.DifferentialGuard {
+			guardIDs[a.Check.ID] = true
+		}
+	}
+	names := make(map[string]bool)
+	for _, k := range kept {
+		if guardIDs[k.ID] && k.Scenario != nil {
+			names[k.Scenario.Name] = true
+		}
+	}
+	return names
+}
+
+// guardsHeld accepts an exit-3 candidate run only when every INCONCLUSIVE line comes
+// from a differential guard (inconclusive on the baseline too, so the safeguard still
+// trips) and every other check passed. Any FAIL or NOT_TESTED keeps the run failing.
+func guardsHeld(res netdryrun.RunResult, guards map[string]bool) (string, bool) {
+	if !confinedInconclusive(res, guards) {
+		return "", false
+	}
+	names := make([]string, 0, len(guards))
+	for n := range guards {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("differential guard(s) %s read inconclusive exactly as on the pre-change baseline: the safeguard still trips under injected load; every other check passed", strings.Join(names, ", ")), true
+}
+
 // inconclusiveBaselineProtections returns IDs of protection checks rejected specifically because
 // Netdryrun returned inconclusive (exit 3) on the pre-change baseline (e.g. a prefix-limit teardown).
 func inconclusiveBaselineProtections(audits []BaselineAudit) []string {
@@ -666,6 +775,9 @@ func FormatReportMarkdown(res Result) string {
 		}
 	}
 
+	if strings.TrimSpace(res.GuardNote) != "" {
+		fmt.Fprintf(&b, "\n> **Differential guard**: %s\n", res.GuardNote)
+	}
 	if strings.TrimSpace(res.EscalationNote) != "" {
 		fmt.Fprintf(&b, "\n> **Escalation note**: %s\n", res.EscalationNote)
 	}

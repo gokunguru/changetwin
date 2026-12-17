@@ -115,7 +115,7 @@ func TestRenderYAML_AndValidateSpec(t *testing.T) {
 
 func TestValidateSpec_RejectsInvalidSpecs(t *testing.T) {
 	bad := []schema.Spec{
-		{}, // missing lab
+		{},                         // missing lab
 		{Lab: "topology.clab.yml"}, // no checks/scenarios
 		{
 			Lab:    "topology.clab.yml",
@@ -208,5 +208,24 @@ func TestRunner_ValidateAndRun(t *testing.T) {
 	}
 	if res.Verdict != schema.VerdictFail || len(res.Failures) != 1 {
 		t.Fatalf("unexpected RunResult: %+v", res)
+	}
+}
+
+func TestParseOutput_InconclusiveFailLines(t *testing.T) {
+	// Captured from netdryrun 0.4.3 on the corpus v2 base lab (ce1 flood trips maximum-prefix).
+	out := `  [PASS] pe1-ce1 up -- state is established (3.2s)
+Scenario: ce1 flood
+  [FAIL] [ce1 flood] up1 receives at most 51 -- inconclusive: the injected routes on ce1 did not all reach its BGP peers: 10.0.1.1 was not sent 10.100.16.0/24 (20.1s)
+  [FAIL] [ce1 flood] peer1 receives at most 51 -- 122 ipv4-unicast prefixes accepted (0.1s)
+`
+	res := ParseOutput(out, 1)
+	if len(res.Outcomes) != 3 {
+		t.Fatalf("want 3 outcomes, got %+v", res.Outcomes)
+	}
+	if res.Outcomes[1].Status != "INCONCLUSIVE" || res.Outcomes[1].Scenario != "ce1 flood" {
+		t.Fatalf("inconclusive line misparsed: %+v", res.Outcomes[1])
+	}
+	if res.Outcomes[2].Status != "FAIL" || res.Failed != 1 || len(res.Failures) != 1 || res.Passed != 1 {
+		t.Fatalf("real failure must stay a failure: %+v", res)
 	}
 }
