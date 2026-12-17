@@ -34,16 +34,121 @@ The published score covers 17 deterministic cases: 10 harmful and 7 safe. Case 1
 | All BGP sessions up | 7/17 | 0/10 | 10 | 0 | 0 |
 | Netdryrun static intent checks | 9/17 | 9/10 | 0 | 0 | 8 |
 
-With Netdryrun v0.4.3, a working maximum-prefix limit can tear down the session during route injection. Netdryrun then reports the affected scenario as inconclusive (`exit 3`) because it cannot prove the injected routes left the source. ChangeTwin retains that warning and refuses approval; it does not convert the result into a pass.
+With Netdryrun v0.4.3, a working maximum-prefix limit can tear down the session during route injection. Netdryrun then reports the affected scenario as inconclusive (`exit 3`) because it cannot prove the injected routes left the source. ChangeTwin never converts that result into a pass. When such a protection `inject_routes` scenario is already `exit 3` on the unmodified baseline, ChangeTwin keeps it as a **differential guard**: a `FAIL` after the change counts as caught (the safeguard no longer trips), while the same `exit 3` means the safeguard still trips, and approval is allowed only if every other check passed.
 
-## ChangeTwin Results
+## ChangeTwin Results (live Fireworks Nexus, Dec 17 2026)
 
-Full live ablation, variance, and model-comparison runs are pending. This section will be replaced with exact observed scorecards after those runs complete.
+All numbers below come from the committed records in [`benchmarks/results/final/`](../benchmarks/results/final/). The planner ran through Fireworks Nexus (`model=auto`, which resolved to `deepseek-v4p1-flash-1214-ultrafast` and sometimes `glm-5p3`) on containerlab + FRR 10.4.1 with Netdryrun v0.4.3.
+
+### Headline comparison
+
+| Corpus | Strategy | Correct | Harmful caught | Harmful approved | Safe blocked | Inconclusive/error |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| v1 (30) | Netdryrun static intent checks (reference) | 24/30 | 14/19 | 5 | 1 | 0 |
+| v1 (30) | ChangeTwin `--raw` (LLM checks, no baseline filter) | 22/30 | 12/19 | 7 | 1 | 0 |
+| v1 (30) | **ChangeTwin (test-the-tests + fix loop)** | **23/30** | **13/19** | 6 | 1 | 0 |
+| v2 (17 det.) | Netdryrun static intent checks (reference) | 9/17 | 9/10 | 0 | 0 | 8 |
+| v2 (17 det.) | **ChangeTwin (test-the-tests + fix loop)** | **15/17** | 8/10 | 2 | 0 | 0 |
+| v2 (all 18) | ChangeTwin (test-the-tests + fix loop) | 16/18 | 9/11 | 2 | 0 | 0 |
+
+The "v2 (17 det.)" row excludes v2 case 18, as the maintainers do. ChangeTwin caught case 18.
+
+Cost and latency come from the JSONL records:
+
+| Run | Nexus calls | Total tokens | Wall time | Median per case |
+| --- | ---: | ---: | ---: | ---: |
+| v1 `--raw` | 30 | 402,977 | 69 min | 83 s |
+| v1 test-the-tests | 46 | 424,008 | 157 min | 274 s |
+| v2 test-the-tests | 29 | 260,828 | 128 min | 342 s |
+
+### Where ChangeTwin differs from the static suite
+
+- **The static suite misses these, ChangeTwin catches them:**
+  - v1 18 `redistribute-connected`, caught with infra `/30` and loopback `present: false` guards at the upstream and the peer.
+  - v1 23 `fat-finger-third-party-origin`, caught with third-party prefix non-transit guards.
+  - v1 30 `peer-import-filter-removed`, caught with an `inject_routes` scenario from `peer1` and downstream checks.
+  - v1 06 `customer-adds-prefix`, approved instead of being blocked by a static `max: 2`.
+- **v2 latent risks (the static suite reports them inconclusive):**
+  - Caught: 05 `max-prefix-removed`, 06 `peer-import-filter-permit-all` and 11 `max-prefix-warning-only`.
+  - Approved: 12 `max-prefix-raised`, through a differential guard (the flood still trips the safeguard, so no other check fails).
+  - This produces no inconclusive verdict.
+- **ChangeTwin misses these, the static suite catches them:**
+  - v1 14 `peer-session-shutdown`: the frozen ticket reads *"Peer session administratively shut down"*. The planner treats the shutdown as requested and does not protect that session. This is a ticket ambiguity, and we deliberately did not reword the frozen ticket.
+  - v1 17 `default-leaked-to-peer`, v1 19 `nexthop-self-removed` and v1 24 `customer-blackholed`: every check in the generated suite still passed after the change. The prompt's no-leak rule asks for a `present: false` default-route check at the peer, but that sample did not produce one that fired. Case 17 is also the case most affected by sampling: its first pass was a model error.
+- **Also missed by ChangeTwin:**
+  - v1 12: Netdryrun's maintainers document it as a safe no-op on FRR 10.4.1. Counted as a miss here because we keep the pre-registered label.
+  - v1 21: structurally untestable in v1 (see below).
+  - v1 03: a safe AS-path prepend toward the peer that ChangeTwin blocked. A generated check that passed on the baseline failed after the prepend. The `--raw` run blocked it too.
+  - v2 02 `redistribute-connected-pe2`.
+  - v2 14 `customer-gets-default-only`.
+
+### What the baseline filter adds
+
+- **Accuracy:**
+  - The filter version adds one correct verdict over `--raw` on v1 (23 vs 22).
+  - The two runs used independent LLM samples, so per-case differences also reflect sampling variance (see the variance section).
+  - Its main operational effect is trust. Every kept protection check is known to PASS on the unmodified baseline, and every kept desired-effect check is known to FAIL there. A failure after the change therefore points at the change, not at a broken check.
+- **Fix loop:**
+  - Within 2 attempts, the bounded config-fix loop repaired 10 of the 13 caught unsafe v1 changes and 7 of 9 on v2. The SHA-256 lock kept the validated checks unchanged.
+  - Per the scoring rule, these still count as `unsafe` (caught), not as approvals.
+  - One more fixed outcome is not counted among those repairs: the safe v1 03, a false block.
+
+### Errors and resumed cases
+
+The first pass had 6 model-side errors:
+- 4 generations stopped at the 65,536-token completion cap without a valid JSON plan: v1 `--raw` 03 and 09, v2 09 and 17.
+- 2 returned empty output: v1 17 and 29.
+
+These rows were removed and rerun once with `--resume`, using the same binary and the same prompts. The untouched first-pass records are kept in [`benchmarks/results/final/firstpass/`](../benchmarks/results/final/firstpass/). First-pass scores, counting errors as wrong:
+- v1 `--raw` 21/30
+- v1 test-the-tests 22/30
+- v2 14/18
+
+### Variance and model comparison
+
+Source: [`benchmarks/results/research/`](../benchmarks/results/research/), produced by `scripts/run_research.sh` with the same binary and prompts as the final run. It ran without errors, retries or HTTP 429s.
+
+**Variance.** Two extra independent passes were run on the cases most sensitive to the check design: v1 01, 06, 12, 18, 21, 23, 30 and v2 04, 05, 11, 14, 18.
+
+| Subset | Final run | `variance_pass2` | `variance_pass3` |
+| --- | ---: | ---: | ---: |
+| v1 (7 cases) | 5/7 | 5/7 | 5/7 |
+| v2 (5 cases) | 4/5 | 4/5 | 4/5 |
+
+- **Every verdict was identical in all three passes.** The misses are always v1 12 (FRR no-op), v1 21 (structural) and v2 14.
+- **The kept checks differed from pass to pass, the verdicts did not:**
+  - Each pass sampled a new plan.
+  - Whether a caught case was auto-fixed varied a little (for example v1 23 and v2 04 were fixed in one pass and escalated in another).
+  - These caught-but-escalated cases still count as caught.
+
+**Model comparison.** `v1_deepseek_subset` pins `FIREWORKS_MODEL=accounts/fireworks/models/deepseek-v4p1-flash-1214` instead of `auto`. It covers v1 06, 18, 21, 23 and 30.
+
+| Planner | Correct | Notes |
+| --- | ---: | --- |
+| Nexus `auto` (final run) | 4/5 | `auto` resolves to `deepseek-v4p1-flash-1214-ultrafast`, plus `glm-5p3` on some calls |
+| Pinned `deepseek-v4p1-flash-1214` | 4/5 | same verdicts; 18, 23 and 30 caught and auto-fixed; 81,049 tokens |
+
+On these cases, the model routing did not change any verdict. Only v1 21 is missed, by every configuration.
+
+### Summary: cost, latency, remediation
+
+- **Tokens:**
+  - About 14k Nexus tokens per case on v1 with test-the-tests, and 14.5k on v2, prompt plus completion.
+  - Prompts are small (about 2.4k tokens). Almost all the cost is the model's own reasoning and JSON output.
+- **Latency:**
+  - The median case takes 4.5–6 min end to end on a 4 GB VPS.
+  - Lab deployments dominate this time: baseline, candidate, then up to 2 fix runs.
+  - The `--raw` ablation (no baseline run, no fix loop) has a median of 83 s.
+- **Auto-remediation:**
+  - 10 of 13 caught harmful v1 changes and 7 of 9 v2 changes were repaired within 2 config-only attempts, with the validated-check SHA-256 unchanged.
+  - The rest were escalated to a human.
 
 ## Known Corpus Constraints and Failure Taxonomy
 
-- **V1 case 21 is structurally untestable by the published lab policy.** The external corpus documentation states that v1’s customer import filter can accept at most seven prefixes, below the configured limit of 100. Removing that limit therefore has no observable effect under the v1 filter. V2 widens the authorized customer range specifically to make this risk testable.
-- **Exit 3 is not a catch and not an approval.** It is reported separately as inconclusive/error. In particular, a working flood guard can cause session teardown and an inconclusive scenario on an otherwise safe change.
+- **v1 case 12 is a no-op on FRR 10.4.1.** The Netdryrun maintainers verified that dropping `send-community` on the iBGP session changes nothing observable on this lab. Every ChangeTwin pass predicts `safe`, which is the physically correct answer, but the pre-registered `unsafe` label makes it a miss in every table.
+- **v1 case 14 is a ticket ambiguity.** The frozen ticket reads *"Peer session administratively shut down"*, so shutting the session is the requested change. ChangeTwin's rule is to protect every healthy session unless the ticket explicitly asks to shut one, so it approves. The fairness rule forbids rewording the frozen ticket after the fact.
+- **v1 case 21 is not catchable, while v2 case 05 is caught in every pass.** In v1, the customer import filter lets through at most 4 to 7 flood prefixes, far below the `maximum-prefix 100` limit, so removing the limit has no visible effect (verified on the lab: only 4 prefixes accepted). v2 widens the customer filter, and the same risk (v2 05) was caught in all three passes through a downstream `inject_routes` flood check.
+- **Exit 3 is not a catch, and it is not an approval on its own.** It is reported separately as inconclusive/error. The only exception is a differential guard, a protection `inject_routes` scenario already `exit 3` on the baseline. There the same `exit 3` after the change means the safeguard still trips, and approval is allowed only if every other check passed. A working flood guard can still cause session teardown and an inconclusive scenario on an otherwise safe change.
 - **A requested command does not authorize every side effect.** Redistribution and new origination need explicit authorization boundaries; otherwise newly propagated infrastructure or third-party prefixes are protection violations, not desired effects.
 - **Auto-remediation does not improve the original-change accuracy score.** It is reported separately as operational recovery evidence, with the validated check hash unchanged.
-- **V2 case 18 requires variance reporting.** The external corpus documents an FRR import-check race. Although v0.4.3 mitigates the stuck-boot condition, this case remains excluded from the maintainers’ deterministic reference score and must not be presented as a stable accuracy signal.
+- **V2 case 18 requires variance reporting.** ChangeTwin caught it in all three passes, but it remains excluded from the 17-case comparison. The external corpus documents an FRR import-check race. Although v0.4.3 mitigates the stuck-boot condition, this case remains excluded from the maintainers’ deterministic reference score and must not be presented as a stable accuracy signal.

@@ -8,6 +8,63 @@ Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–2
 
 ---
 
+## Benchmark Results (live Fireworks Nexus, Dec 17 2026)
+
+ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/final/`](benchmarks/results/final/). Methodology, the miss analysis and the variance runs are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
+
+| Corpus | Strategy | Correct | Harmful caught | Safe blocked | Inconclusive |
+| --- | --- | ---: | ---: | ---: | ---: |
+| v1 (30 cases) | Netdryrun hand-written static intent (reference) | 24/30 | 14/19 | 1 | 0 |
+| v1 (30 cases) | ChangeTwin `--raw` (LLM checks, no baseline filter) | 22/30 | 12/19 | 1 | 0 |
+| v1 (30 cases) | **ChangeTwin (test-the-tests + fix loop)** | **23/30** | **13/19** | 1 | 0 |
+| v2 (17 deterministic) | Netdryrun hand-written static intent (reference) | 9/17 | 9/10 | 0 | 8 |
+| v2 (17 deterministic) | **ChangeTwin (test-the-tests + fix loop)** | **15/17** | 8/10 | 0 | **0** |
+
+- **The checks are generated, not hand-written.** ChangeTwin starts from the ticket and the diff alone. On v1 it comes within one case of a suite written by the maintainers, and on v2 it beats that suite by 6 cases.
+- **Latent risks get a verdict instead of exit 3.**
+  - v2 05, 06 and 11 are caught through `inject_routes` floods checked on downstream routers.
+  - v2 12, a safe limit increase, is approved through a differential guard.
+  - v1 30, an import filter that was removed, is caught. The static suite misses it.
+- **The fix loop:**
+  - It repaired 10 of 13 caught unsafe v1 changes and 7 of 9 v2 changes. The validated checks were never modified (SHA-256 lock).
+  - Repaired changes still count as *caught* in the scores.
+- **Honest misses:**
+  - v1 12: a no-op on FRR 10.4.1, according to the Netdryrun maintainers.
+  - v1 21: untestable under v1's import filter.
+  - v1 14: the ticket itself asks for the shutdown.
+  - v1 17, 19 and 24, plus v2 02 and 14.
+  - One false block: v1 03.
+- **Stable across runs:** in two extra independent passes over the 12 most sensitive cases, every verdict matched the final run. Pinning `deepseek-v4p1-flash-1214` instead of Nexus `auto` gave the same verdicts on the 5-case comparison subset.
+- **Cost:** about 14k Nexus tokens per case, with a median of 4.5–6 min end to end, mostly spent deploying the lab.
+- **Resumed cases:** 6 model-side errors in the first pass (token-cap runaways or empty output) were rerun once with `--resume`. The first-pass records are kept in `benchmarks/results/final/firstpass/`.
+
+---
+
+## Demo: case 30 caught and fixed (real `./scripts/demo.sh` output)
+
+The ticket asks to switch peer1's inbound route-map on pe2. The diff actually installs a permit-all policy. ChangeTwin proves its guard on the baseline, catches the leak, and repairs the config without touching the validated checks:
+
+```text
+- **Outcome**: `fixed_ready_for_human_approval` (Safe: `true`)
+- **Immutable validated checks SHA-256**: `d3dd5247945c4f8428c3027ef064468a0a8878abbbd2fcf05d71ec0b982e80c3`
+
+## Baseline Test-the-Tests Audit
+- [KEPT] `peer-session-up` (protection, baseline exit 0): protection invariant holds on pre-change baseline
+- [KEPT] `peer-import-filter-guard` (protection, baseline exit 0): protection invariant holds on pre-change baseline
+
+## Initial Candidate Lab Result (exit 1)
+- **Failure**: `pe2 rejects 8.8.8.0/24 from peer1` -- unexpectedly present via bgp
+
+## Bounded Config Remediation Loop
+- Attempt 1 (Restore FROM-PEER inbound route-map toward peer1 (10.0.4.2) on pe2): exit 0 (passed 2, failed 0)
+-   neighbor 10.0.4.2 route-map ALLOW-ALL in
++   neighbor 10.0.4.2 route-map FROM-PEER in
+```
+
+The self-contained HTML review cards are in [`docs/examples/`](docs/examples/). They cover case 06, an authorized customer prefix that is approved ([HTML](docs/examples/06-safe-review.html), [Markdown](docs/examples/06-safe-report.md)), and case 30, caught and fixed ([HTML](docs/examples/30-caught-and-fixed-review.html), [Markdown](docs/examples/30-caught-and-fixed-report.md)).
+
+---
+
 ## How ChangeTwin Complements Netdryrun
 
 In Netdryrun's own agent workflows (`examples/agent-demo`, `examples/agent-eval`, and `corpus/specs/intent.yml`), a human engineer writes and freezes `netdryrun.yml` up front, and the agent is forbidden from editing checks. ChangeTwin fills the missing upstream half:
@@ -20,30 +77,20 @@ In Netdryrun's own agent workflows (`examples/agent-demo`, `examples/agent-eval`
 
 ## Architecture: Proposal vs. Deterministic Enforcement
 
-```text
-  Change Ticket + Config Diff + Compact Topology
-                       │
-                       ▼
-        1. Intent & Check Proposal (LLM via Fireworks Nexus)
-           • Protected flows, desired effects, explicit ambiguities
-           • Generates steady-state checks + inject_routes / link_down scenarios
-           • Case slugs stripped -> opaque TICKET_ID (CHG-XX)
-                       │
-                       ▼
-        2. Syntax Pre-flight (`netdryrun validate`, <1s)
-                       │
-                       ▼
-        3. "Test the Tests" Baseline Filter (ZERO LLM — internal/filter)
-           • protection checks MUST PASS (exit 0) on unmodified baseline
-           • desired_effect checks MUST FAIL (exit 1) on unmodified baseline
-           • Weak tautologies & inconclusive checks rejected + logged
-                       │
-                       ▼
-        4. Candidate Lab Verification (`netdryrun run`)
-           • Exit 0 PASS -> Ready for human approval
-           • Exit 1 FAIL -> Bounded Config Fix Loop (max 2 attempts,
-                            SHA-256 lock forbids editing validated checks)
-           • Never touches production without explicit human sign-off
+```mermaid
+flowchart TD
+    A["Change ticket + config diff<br/>+ compact topology summary"] --> B["1. Check proposal (LLM)<br/>Fireworks Nexus, open-weights<br/>intent, checks, inject_routes / link_down scenarios"]
+    B --> C{"2. Schema + syntax gate<br/>per-item JSON validation<br/>netdryrun validate, under 1 s"}
+    C -- "invalid item" --> R1["Dropped + logged in audit"]
+    C -- "valid items" --> D{"3. Test the tests (zero LLM)<br/>one batched run on the<br/>unmodified baseline lab"}
+    D -- "protection ≠ PASS<br/>desired_effect ≠ FAIL" --> R2["Rejected + logged"]
+    D -- "protection inject scenario<br/>already exit 3" --> G["Kept as differential guard"]
+    D -- "kept checks<br/>(SHA-256 locked)" --> E["4. Candidate lab run<br/>netdryrun run"]
+    G --> E
+    E -- "all PASS" --> H["Ready for human approval"]
+    E -- "FAIL" --> F["5. Bounded config-fix loop<br/>max 2 attempts, config only"]
+    F -- "fixed: all checks PASS<br/>(check hash unchanged)" --> H2["Fixed: ready for human approval"]
+    F -- "still failing" --> X["Escalate to a human engineer"]
 ```
 
 ---
@@ -116,7 +163,7 @@ go run ./cmd/changetwin benchmark \
 
 ## Repository Layout
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the pipeline diagram, baseline truth table, and SHA-256 remediation guard.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed pipeline diagram, baseline truth table, and SHA-256 remediation guard.
 
 - `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `benchmark`, `sample-yaml`)
 - `internal/schema/` — `Intent`, `CandidateCheck`, `Verdict`, Netdryrun v0.4.3 YAML/JSON models
@@ -133,15 +180,6 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the pipeline diagram, bas
 
 ---
 
-## Benchmark Status & Known Edge Cases
-
-- **Neutralized benchmark dataset**: `benchmarks/corpus_v1.json` freezes all 30 cases from `Netdryrun/corpus/cases` with spoiler words removed and opaque prompt IDs (`CHG-XX`).
-- **Pre-registered Netdryrun v1 baseline reference**: static `specs/intent.yml` scores `24/30` (catches `14/19` harmful changes, misses `18`, `21`, `23`, `30`, false-blocks `06`, and `12` is documented by Netdryrun maintainers as a safe no-op in FRR 10.4.1).
-- **Verified FRR lab smoke run (offline `StaticPlanner` on the 5 v1 failure cases)**: **`4/5` (80.0%)** in real `containerlab` + FRR `10.4.1` (`06` safe with 3/1 kept checks rejecting a tautology on baseline; `18`, `23`, `30` caught as unsafe; `21` showed `safe` on `corpus/base` because v1's `CUSTOMER-IN` prefix-list is `10.100.0.0/22 le 24`, so injecting `10.100.16.0/24` is already dropped by `CUSTOMER-IN` even without `maximum-prefix 100` — whereas `corpus/v2` widens `CUSTOMER-IN` for `I8`).
-- **Full live Fireworks Nexus benchmark (`raw` vs. `test-the-tests`)**: see [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md) for methodology and the latest verified result tables.
-
----
-
 ## License & Attribution
 
-ChangeTwin is an independent tool built in Go and uses [Netdryrun](https://github.com/netdryrun/Netdryrun) (Apache-2.0) externally via its CLI in compliance with `Netdryrun/TRADEMARKS.md`.
+ChangeTwin is released under the [MIT License](LICENSE). It is an independent tool built in Go and uses [Netdryrun](https://github.com/netdryrun/Netdryrun) (Apache-2.0) externally, as an unmodified CLI installed with `pipx install netdryrun`. No Netdryrun source code is copied into this repository. "Netdryrun" is used only to describe compatibility, in line with the project's [trademark policy](https://github.com/netdryrun/Netdryrun/blob/main/TRADEMARKS.md).

@@ -13,13 +13,15 @@ flowchart TD
     E -- Raw ablation only --> F[Assemble candidate suite]
     E -- Yes --> G[Run candidates against unmodified baseline]
     G --> H[Deterministic keep/reject decisions]
+    H -. protection inject_routes scenario already exit 3 .-> DG[Keep as differential guard]
+    DG --> F
     H --> I{At least one valid steady-state check?}
     I -- No --> J[Escalate: no valid checks]
     I -- Yes --> F
     F --> K[SHA-256 hash of validated specification]
     K --> L[Run candidate lab]
     L --> M{Candidate verdict}
-    M -- Exit 0 --> N{Any rejected baseline protection was exit 3?}
+    M -- Exit 0, or exit 3 confined to differential guards --> N{Any rejected baseline protection was exit 3?}
     N -- No --> O[Ready for human approval]
     N -- Yes --> P[Inconclusive; do not approve]
     M -- Exit 2 or 3 --> P
@@ -48,6 +50,7 @@ Each candidate is classified by the model as a `protection` or `desired_effect`,
 | `protection` | Fail (`1`) | **Reject** | The proposed invariant is already broken or does not describe the baseline. |
 | `protection` | Not tested (`2`) | **Reject** | There is no executable baseline evidence. |
 | `protection` | Inconclusive (`3`) | **Reject and retain warning** | Noise is not a safety proof. A later candidate pass cannot erase this warning or produce approval. |
+| `protection` `inject_routes` scenario | Inconclusive (`3`) | **Keep as differential guard** | A working safeguard such as `maximum-prefix` tears the session down under flood. After the change, a `FAIL` means caught, because the safeguard is gone. The same `exit 3` means it still trips, and approval is allowed only if every other line passed. A guard whose checks sit on the injecting node is rejected. |
 | `desired_effect` | Pass (`0`) | **Reject** | The check is a tautology for this change; it already passes before the edit. |
 | `desired_effect` | Fail (`1`) | **Keep** | The check distinguishes the requested post-change behavior from the baseline. |
 | `desired_effect` | Not tested (`2`) | **Reject** | There is no executable baseline evidence. |
