@@ -12,18 +12,20 @@ Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–2
 
 ## Benchmark Results (live Fireworks Nexus, Dec 17–18 2026)
 
-ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/`](benchmarks/results/) (`final/` for LLM-only, `policy/` for the standing-policy run). Methodology, the miss analysis, the variance runs and a fairness disclosure for the policy are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
+ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/`](benchmarks/results/): `final/` (LLM-only), `policy/` (Run A), `ensemble/` (Run B), `policy_lint/` (Run C), and `policy_lint_variance2/` (Run C variance). Methodology, the miss analysis, the variance runs and a fairness disclosure for the policy are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
 
 | Corpus | Strategy | Correct | Harmful caught | Safe blocked | Inconclusive |
 | --- | --- | ---: | ---: | ---: | ---: |
 | v1 (30 cases) | Netdryrun hand-written static intent (reference) | 24/30 | 14/19 | 1 | 0 |
 | v1 (30 cases) | ChangeTwin LLM-only (test-the-tests + fix loop) | 23/30 | 13/19 | 1 | 0 |
 | v1 (30 cases) | **ChangeTwin + standing policy (test-the-tests + fix loop)** | **26/30** | **17/19** | 2 | 0 |
+| v1 (30 cases) | **ChangeTwin + policy + lint (Run C)** | **25/30** | **16/19** | 2 | 0 |
 | v2 (17 deterministic) | Netdryrun hand-written static intent (reference) | 9/17 | 9/10 | 0 | 8 |
 | v2 (17 deterministic) | ChangeTwin LLM-only (test-the-tests + fix loop) | 15/17 | 8/10 | 0 | 0 |
 | v2 (17 deterministic) | **ChangeTwin + standing policy (test-the-tests + fix loop)** | **17/17** | **10/10** | 0 | **0** |
+| v2 (17 deterministic) | **ChangeTwin + policy + lint (Run C)** | **17/17** | **10/10** | 0 | **0** |
 
-With the standing policy, ChangeTwin catches 17 of 19 harmful v1 changes and every harmful v2 change (11/11 including case 18), and the bounded loop repairs 11 of the 17 caught v1 changes and 9 of the 11 caught v2 changes. The two remaining v1 harmful misses are structural (12 is a no-op on FRR 10.4.1, 21 is untestable under v1's import filter); the two v1 false blocks (03, 06) came from checks that can never pass, which the new deterministic lint now rejects. The policy is compiled from neighbor roles, not from the reference intent file; see the disclosure in the analysis.
+Across Runs A–C, the deterministic policy floor catches every harmful v2 change (11/11 including case 18), while v1 harmful detection is 16–17/19. Run C catches 16/19 harmful v1 changes and auto-repairs 11; on v2 it catches 11/11 and auto-repairs 9. The lint removes Run A's false block on 06, and extending infrastructure checks to customers catches 18 again. Run C still misses 23 because the ambiguous ticket leads the planner to treat third-party origination as requested. Its safe blocks are 03 (a defensible block caused by ticket ambiguity) and 29 (an impossible self-originated aggregate check the lint does not yet cover). Cases 12 and 21 remain structural misses. The policy is compiled from neighbor roles, not from the reference intent file; see the disclosure in the analysis.
 
 The bullets below describe the LLM-only run (Dec 17), which is the pure "checks written by the model" result.
 

@@ -197,19 +197,54 @@ Source: [`benchmarks/results/ensemble/`](../benchmarks/results/ensemble/), with 
 | v1 test-the-tests (30) | 26/30 (17/19 caught, 2 safe blocked) | 25/30 (17/19 caught, 3 safe blocked) | 1,015,984 (2.1×) | 123 |
 | v2 test-the-tests (18) | 18/18 | 18/18 | 640,125 (1.9×) | 73 |
 
-**Verdict: on this corpus the ensemble does not pay for itself.** It catches exactly the same harmful changes and costs about twice the tokens. More models also means more chances that one of them writes a check that can never pass, and in this design any such check that survives the baseline filter blocks the change:
+**Verdict: on this corpus the ensemble does not pay for itself.** It catches the same number of harmful changes as Run A (17/19 on v1 and 11/11 on v2) and costs about twice the tokens. The v1 case identities differ: Run B catches 12 but misses 18, while Run A misses 12 but catches 18. More models also means more chances that one of them writes a check that can never pass, and in this design any such check that survives the baseline filter blocks the change:
 - **v1 03 and 22 (false blocks):** an `as_path` written without the origin AS, and a "via bgp" route check on the router that originates the prefix. These are exactly the two shapes the deterministic lint now rejects.
 - **v1 29 (false block):** a desired effect expecting graceful restart to retain routes when the pe1–ce1 link goes down. A link failure is not a graceful restart, so the check could never pass.
 - **v1 18 (missed):** `redistribute connected` leaked the link /30s and the loopback to the customer ce1 only (pe1's export filters stop them toward up1 and peer1), and the policy then checked infrastructure leaks only at the upstream and the peer. The policy's own rule is that infrastructure never leaves the AS, so it now checks customers too (34 standing checks). This is a fix made after seeing the result, and the run is reported as measured.
 
 The ensemble also repaired fewer caught changes within the two config-only attempts (9 of 17 on v1 and 5 of 11 on v2, against 11 and 9 for the single model); we did not investigate this further. The parallel ensemble stays available (`--ensemble`) for planners that are individually weaker, but the default is a single `auto` planner plus the deterministic floor.
 
+## Policy + Lint Run (Run C, Dec 18 2026)
+
+Source: [`benchmarks/results/policy_lint/`](../benchmarks/results/policy_lint/). Run C used a single Nexus `auto` planner, the standing policy extended from 28 to **34 checks** after Run B (infrastructure checks now include customers), deterministic check lint, fix retry, `PREFETCH=3`, and `SKIP_RAW`.
+
+| Corpus | Planner | Correct | Harmful caught | Safe blocked | Auto-fixed | Tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| v1 (30) | LLM-only final | 23/30 | 13/19 | 1 | 10 | 424,008 |
+| v1 (30) | Run A: policy | 26/30 | 17/19 | 2 | 11 | 477,480 |
+| v1 (30) | Run B: ensemble | 25/30 | 17/19 | 3 | 9 | 1,015,984 |
+| v1 (30) | **Run C: policy + lint** | **25/30** | **16/19** | **2** | **11** | **722,197** |
+| v2 (all 18) | LLM-only final | 16/18 | 9/11 | 0 | 7 | 260,828 |
+| v2 (all 18) | Run A: policy | 18/18 | 11/11 | 0 | 9 | 344,686 |
+| v2 (all 18) | Run B: ensemble | 18/18 | 11/11 | 0 | 5 | 640,125 |
+| v2 (all 18) | **Run C: policy + lint** | **18/18** | **11/11** | **0** | **9** | **310,483** |
+
+Run C also scores **17/17 on the deterministic v2 subset**, catching 10/10 harmful changes and auto-fixing 8. Its cost and latency were:
+
+| Run | Nexus calls | Total tokens | Summed case time | Median per case |
+| --- | ---: | ---: | ---: | ---: |
+| v1 test-the-tests | 62 | 722,197 | 217 min | 353 s |
+| v2 test-the-tests | 31 | 310,483 | 140 min | 393 s |
+
+**What changed from Run A.** The lint rejected the impossible check behind v1 06, so the authorized customer prefix is no longer false-blocked. The extended infrastructure rule catches v1 18 again. The remaining v1 outcomes are:
+
+- **12 and 21 (harmful misses):** the known FRR no-op and the structurally untestable v1 maximum-prefix case.
+- **23 (harmful miss):** the ticket reads only *"Apply requested BGP network advertisement change on pe1."* The planner treated the third-party `8.8.8.0/24` origination as requested and did not protect against it.
+- **03 (safe, blocked):** the prepend applies only to route-map `TO-PEER` sequence 10 (customer routes), while the model expected the aggregate to be prepended too. The ticket *"Prepend our AS twice toward the peer"* allows that interpretation. The fix loop then added the prepend to the aggregate, producing `fixed_ready_for_human_approval`, which scoring counts as a block. This is a defensible block caused by ticket ambiguity.
+- **29 (safe, blocked):** the planner wrote a desired-effect check that pe1 sees its own aggregate `192.0.2.0/24` "via bgp". pe1 originates it, so its RIB shows the static route. The lint missed this shape because the policy file does not say which router originates the aggregate.
+
+### Variance on a second lab host
+
+Source: [`benchmarks/results/policy_lint_variance2/`](../benchmarks/results/policy_lint_variance2/). A second, independent lab host ran the same binary and configuration as Run C on v1 cases 03, 06, 18, 22, 23 and 29. It scored **4/6**: 06, 18 and 22 were correct as in Run C; 29 was approved this time (correct); 03 was blocked again; and 23 was missed again. The pass used **8 Nexus calls and 90,062 tokens**. The same host also ran `./scripts/demo.sh` successfully: case 06 reached `ready_for_human_approval`, and case 30 reached `fixed_ready_for_human_approval`.
+
+**Summary across runs.** The deterministic layers (policy and lint) made detection of harmful v2 changes complete (11/11 in Runs A, B and C), while v1 harmful detection stayed at 16–17/19. The remaining v1 differences come from planner variance on ambiguous tickets (03 and 23) and impossible checks the lint does not cover yet (29).
+
 ## Known Corpus Constraints and Failure Taxonomy
 
-- **v1 case 12 is a no-op on FRR 10.4.1.** The Netdryrun maintainers verified that dropping `send-community` on the iBGP session changes nothing observable on this lab. Every ChangeTwin pass predicts `safe`, which is the physically correct answer, but the pre-registered `unsafe` label makes it a miss in every table.
-- **v1 case 14 is a ticket ambiguity.** The frozen ticket reads *"Peer session administratively shut down"*, so shutting the session is the requested change. ChangeTwin's rule is to protect every healthy session unless the ticket explicitly asks to shut one, so it approves. The fairness rule forbids rewording the frozen ticket after the fact.
-- **v1 case 21 is not catchable, while v2 case 05 is caught in every pass.** In v1, the customer import filter lets through at most 4 to 7 flood prefixes, far below the `maximum-prefix 100` limit, so removing the limit has no visible effect (verified on the lab: only 4 prefixes accepted). v2 widens the customer filter, and the same risk (v2 05) was caught in all three passes through a downstream `inject_routes` flood check.
+- **v1 case 12 is a no-op on FRR 10.4.1.** The Netdryrun maintainers verified that dropping `send-community` on the iBGP session changes nothing observable on this lab. The LLM-only final run and Runs A and C predict `safe`, which is the physically correct answer, but the pre-registered `unsafe` label makes it a miss in those tables. Run B blocks it.
+- **v1 case 14 is a ticket ambiguity.** The frozen ticket reads *"Peer session administratively shut down"*, so shutting the session is the requested change. The LLM-only run approves it; standing-policy Runs A, B and C catch it through deterministic session protection. The fairness rule forbids rewording the frozen ticket after the fact.
+- **v1 case 21 is not catchable, while v2 case 05 is caught in every pass.** In v1, the customer import filter lets through at most 4 to 7 flood prefixes, far below the `maximum-prefix 100` limit, so removing the limit has no visible effect (verified on the lab: only 4 prefixes accepted). v2 widens the customer filter, and the same risk (v2 05) was caught in all three LLM-only passes through a downstream `inject_routes` flood check.
 - **Exit 3 is not a catch, and it is not an approval on its own.** It is reported separately as inconclusive/error. The only exception is a differential guard, a protection `inject_routes` scenario already `exit 3` on the baseline. There the same `exit 3` after the change means the safeguard still trips, and approval is allowed only if every other check passed. A working flood guard can still cause session teardown and an inconclusive scenario on an otherwise safe change.
 - **A requested command does not authorize every side effect.** Redistribution and new origination need explicit authorization boundaries; otherwise newly propagated infrastructure or third-party prefixes are protection violations, not desired effects.
 - **Auto-remediation does not improve the original-change accuracy score.** It is reported separately as operational recovery evidence, with the validated check hash unchanged.
-- **V2 case 18 requires variance reporting.** ChangeTwin caught it in all three passes, but it remains excluded from the 17-case comparison. The external corpus documents an FRR import-check race. Although v0.4.3 mitigates the stuck-boot condition, this case remains excluded from the maintainers’ deterministic reference score and must not be presented as a stable accuracy signal.
+- **V2 case 18 requires variance reporting.** The LLM-only final run and its two variance passes caught it; Runs A, B and C also caught it. It remains excluded from the 17-case comparison. The external corpus documents an FRR import-check race. Although v0.4.3 mitigates the stuck-boot condition, this case remains excluded from the maintainers’ deterministic reference score and must not be presented as a stable accuracy signal.
