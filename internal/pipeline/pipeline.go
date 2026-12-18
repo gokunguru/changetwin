@@ -94,6 +94,7 @@ type FixAttempt struct {
 type Result struct {
 	CaseID                 string                 `json:"case_id"`
 	Ticket                 string                 `json:"ticket,omitempty"`
+	ChangeDiff             string                 `json:"change_diff,omitempty"`
 	Outcome                Outcome                `json:"outcome"`
 	Safe                   bool                   `json:"safe"`
 	Intent                 schema.Intent          `json:"intent"`
@@ -210,7 +211,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("apply candidate edits: %w", err)
 	}
 
-	out := Result{CaseID: req.Case.ID, Ticket: req.Case.Ticket}
+	out := Result{CaseID: req.Case.ID, Ticket: req.Case.Ticket, ChangeDiff: corpus.FormatUnifiedDiff(req.Case.Edits)}
 	plan, err := o.planner.Plan(ctx, o.PlanInputFor(req))
 	if plan.Usage != nil {
 		out.NexusCalls = append(out.NexusCalls, *plan.Usage)

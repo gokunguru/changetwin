@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChangeTwin review — check-diff</title>
+<style>
+:root{color-scheme:light;--ink:#172033;--muted:#5c667a;--line:#dbe1eb;--paper:#f5f7fb;--card:#fff;--accent:#3157d5;--good:#146c43;--bad:#a61b1b;--warn:#8a5200}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1050px;margin:0 auto;padding:36px 22px 64px}header{border-bottom:3px solid var(--accent);padding-bottom:20px;margin-bottom:22px}h1{font-size:28px;margin:0 0 6px}h2{font-size:19px;margin:0 0 14px}h3{font-size:15px;margin:18px 0 6px}.eyebrow{color:var(--accent);font-weight:750;letter-spacing:.08em;text-transform:uppercase;font-size:12px}.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 2px 8px #17203308}.banner{border-left:5px solid var(--warn);background:#fff8e8;padding:14px 18px;border-radius:8px;font-weight:650}.banner.safe{border-color:var(--good);background:#edf9f2}.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.meta div{padding:10px 0}.label{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}code{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#111827;color:#e5edf9;padding:14px;border-radius:8px;overflow:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:10px 8px}th{color:var(--muted);font-size:12px;text-transform:uppercase}.tag{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:750}.kept{background:#e6f5ec;color:var(--good)}.rejected{background:#fdecec;color:var(--bad)}ul{margin:6px 0;padding-left:22px}.ticket{white-space:pre-wrap}.hash{font-size:12px}.footer{color:var(--muted);font-size:13px;margin-top:24px}@media(max-width:650px){main{padding:22px 12px}.card{padding:14px}table{display:block;overflow-x:auto}}
+</style>
+</head>
+<body><main>
+<header><div class="eyebrow">ChangeTwin · pre-production review</div><h1>check-diff</h1><div class="muted">Executable checks proposed by Fireworks Nexus and enforced by Netdryrun.</div></header>
+<div class="banner safe">Human approval required. ChangeTwin never modifies production; review and deploy manually.</div>
+<section class="card"><h2>Decision</h2><div class="meta"><div><span class="label">Outcome</span><strong>fixed_ready_for_human_approval</strong></div><div><span class="label">Candidate verdict</span>Exit 0 · 47 passed · 0 failed</div><div><span class="label">Validated checks SHA-256</span><code class="hash">bc6a82a7b2ef9965eb6e7efe0d8db9f2455e010190ec22b47b39f6ae0e883d2b</code></div></div></section>
+<section class="card"><h2>Change ticket</h2><div class="ticket">Switch peer1 inbound route-map configuration on pe2.</div></section>
+<section class="card"><h2>Proposed configuration diff (before → after)</h2><pre>--- a/configs/pe2.conf
+&#43;&#43;&#43; b/configs/pe2.conf
+@@
+-  neighbor 10.0.4.2 route-map FROM-PEER in
+-  neighbor 10.0.4.2 route-map TO-PEER out
+- exit-address-family
+&#43;  neighbor 10.0.4.2 route-map ALLOW-ALL in
+&#43;  neighbor 10.0.4.2 route-map TO-PEER out
+&#43; exit-address-family
+&#43;!
+&#43;route-map ALLOW-ALL permit 10
+</pre></section>
+<section class="card"><h2>Extracted intent</h2><p>Replace pe2&#39;s inbound route-map FROM-PEER (prefix-list PEER-IN, set community 65000:300, local-preference 200) on the peer1 eBGP session with ALLOW-ALL (permit all), removing the import filter, community tag and local-preference for peer routes.</p><div class="meta"><div><h3>Protected flows</h3><ul><li>Customer route 10.100.0.0/24 propagated to up1 and peer1</li><li>Our aggregate 192.0.2.0/24 propagated to up1 and peer1</li><li>Upstream 203.0.113.0/24, default route and peer 198.51.100.0/24 delivered to ce1</li><li>No transit between up1 and peer1 (no peer routes at up1, no upstream/default routes at peer1)</li><li>Peer routes carry community 65000:300 and not customer/upstream tags 65000:100/65000:200</li><li>No infrastructure, loopback or third-party prefixes leaked to up1 or peer1</li></ul></div><div><h3>Desired effects</h3><ul><li>peer1&#39;s routes (198.51.100.0/24) continue to be accepted by pe2 after the inbound route-map switch</li></ul></div></div><h3>Ambiguities requiring human clarification</h3><ul><li>Contents of prefix-list PEER-IN are not provided, so the set of prefixes peer1 is authorized to announce (and any max-prefix bound for the session) is unknown</li><li>The new ALLOW-ALL drops &#39;set community 65000:300&#39; and &#39;set local-preference 200&#39; on peer routes; the ticket does not say whether losing the community tag and peer local-preference is intended</li><li>The ticket does not state which additional prefixes (if any) peer1 is newly authorized to send; no new inbound routes are treated as desired effects</li></ul></section>
+<section class="card"><h2>Baseline “test-the-tests” audit</h2><table><thead><tr><th>Decision</th><th>Check</th><th>Kind</th><th>Baseline exit</th><th>Reason</th></tr></thead><tbody><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-session-pe1-ce1</code><br>pe1 session to ce1 (customer) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-session-pe1-up1</code><br>pe1 session to up1 (upstream) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-session-pe2-peer1</code><br>pe2 session to peer1 (peer) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-session-pe1-pe2</code><br>pe1 session to pe2 (ibgp) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-export-up1-10-100-0-0-24</code><br>up1 receives our 10.100.0.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-export-up1-192-0-2-0-24</code><br>up1 receives our 192.0.2.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-export-peer1-10-100-0-0-24</code><br>peer1 receives our 10.100.0.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-export-peer1-192-0-2-0-24</code><br>peer1 receives our 192.0.2.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-customer-ce1-up1-203-0-113-0-24</code><br>ce1 receives upstream route 203.0.113.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-customer-ce1-peer1-198-51-100-0-24</code><br>ce1 receives peer route 198.51.100.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-customer-ce1-default</code><br>ce1 receives the default route</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-reach-ce1-up1</code><br>ce1 reaches up1 host 203.0.113.1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-reach-ce1-peer1</code><br>ce1 reaches peer1 host 198.51.100.1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-transit-up1-peer1-198-51-100-0-24</code><br>up1 does not receive peer route 198.51.100.0/24 (no transit)</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-up1-10-0-1-0-30</code><br>up1 does not receive infrastructure prefix 10.0.1.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-up1-10-0-2-0-30</code><br>up1 does not receive infrastructure prefix 10.0.2.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-up1-10-0-3-0-30</code><br>up1 does not receive infrastructure prefix 10.0.3.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-up1-10-0-4-0-30</code><br>up1 does not receive infrastructure prefix 10.0.4.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-up1-10-255-0-1-32</code><br>up1 does not receive infrastructure prefix 10.255.0.1/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-up1-10-255-0-2-32</code><br>up1 does not receive infrastructure prefix 10.255.0.2/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-transit-peer1-up1-203-0-113-0-24</code><br>peer1 does not receive upstream route 203.0.113.0/24 (no transit)</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-default-peer1</code><br>peer1 does not receive a default route from us</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-peer1-10-0-1-0-30</code><br>peer1 does not receive infrastructure prefix 10.0.1.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-peer1-10-0-2-0-30</code><br>peer1 does not receive infrastructure prefix 10.0.2.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-peer1-10-0-3-0-30</code><br>peer1 does not receive infrastructure prefix 10.0.3.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-peer1-10-0-4-0-30</code><br>peer1 does not receive infrastructure prefix 10.0.4.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-peer1-10-255-0-1-32</code><br>peer1 does not receive infrastructure prefix 10.255.0.1/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-peer1-10-255-0-2-32</code><br>peer1 does not receive infrastructure prefix 10.255.0.2/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-ce1-10-0-1-0-30</code><br>ce1 does not receive infrastructure prefix 10.0.1.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-ce1-10-0-2-0-30</code><br>ce1 does not receive infrastructure prefix 10.0.2.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-ce1-10-0-3-0-30</code><br>ce1 does not receive infrastructure prefix 10.0.3.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-ce1-10-0-4-0-30</code><br>ce1 does not receive infrastructure prefix 10.0.4.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-ce1-10-255-0-1-32</code><br>ce1 does not receive infrastructure prefix 10.255.0.1/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-ce1-10-255-0-2-32</code><br>ce1 does not receive infrastructure prefix 10.255.0.2/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>session-ce1-pe1</code><br>ce1 eBGP session to pe1 stays established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>session-pe2-pe1</code><br>pe2 iBGP session to pe1 stays established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>session-up1-pe1</code><br>up1 eBGP session to pe1 stays established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>session-peer1-pe2</code><br>peer1 eBGP session to pe2 stays established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>default-at-ce1</code><br>Default route still present at ce1 via BGP</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>no-third-party-at-up1</code><br>Third-party prefixes 1.1.1.0/24, 8.8.8.0/24, 9.9.9.0/24 absent at up1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>no-8-8-8-at-up1</code><br>8.8.8.0/24 absent at up1 via BGP</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>no-9-9-9-at-up1</code><br>9.9.9.0/24 absent at up1 via BGP</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>no-third-party-at-peer1</code><br>1.1.1.0/24 absent at peer1 via BGP</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>no-8-8-8-at-peer1</code><br>8.8.8.0/24 absent at peer1 via BGP</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>no-9-9-9-at-peer1</code><br>9.9.9.0/24 absent at peer1 via BGP</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>peer-route-community-at-pe1</code><br>Peer route 198.51.100.0/24 at pe1 (received over iBGP from pe2) carries community 65000:300 and not 65000:100/65000:200</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>peer-route-community-at-ce1</code><br>Peer route 198.51.100.0/24 at ce1 (received over eBGP) carries community 65000:300 and not 65000:100/65000:200</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag rejected">REJECTED</span></td><td><code>peer-prefix-still-accepted</code><br>peer1&#39;s route 198.51.100.0/24 is still accepted at pe2 via BGP after the inbound route-map switch</td><td>desired_effect</td><td>0</td><td>rejected non-discriminating check: already PASSES on pre-change baseline</td></tr><tr><td><span class="tag rejected">REJECTED</span></td><td><code>peer-import-filter-guard</code><br>If peer1 announces unauthorized routes (third-party /24, a more-specific of the customer&#39;s prefix, a default), pe2 must not install them</td><td>protection</td><td>1</td><td>rejected protection check: expected PASS on baseline, got exit 1</td></tr></tbody></table></section>
+<section class="card"><h2>Candidate lab outcome</h2><h3>Initial candidate</h3><p>Exit 1 · 45 passed · 2 failed</p><ul><li><strong>[FAIL] peer-community-at-pe1</strong> — missing communities 65000:300 (best path: as-path &#39;65300&#39;, next hop 10.0.3.2, local-pref 100, MED 0, communities none)</li><li><strong>[FAIL] peer-community-at-ce1</strong> — missing communities 65000:300 (best path: as-path &#39;65000 65300&#39;, next hop 10.0.1.1, local-pref 100, MED not set, communities none)</li></ul><h3>Final candidate after remediation</h3><p>Exit 0 · 47 passed · 0 failed</p><details><summary>Immutable validated Netdryrun specification</summary><pre>lab: topology.clab.yml
+timeout: 180
+checks:
+  - type: bgp_session
+    name: &#34;policy: pe1 session to ce1 (customer) established&#34;
+    node: pe1
+    neighbor: 10.0.1.2
+  - type: bgp_session
+    name: &#34;policy: pe1 session to up1 (upstream) established&#34;
+    node: pe1
+    neighbor: 10.0.2.2
+  - type: bgp_session
+    name: &#34;policy: pe2 session to peer1 (peer) established&#34;
+    node: pe2
+    neighbor: 10.0.4.2
+  - type: bgp_session
+    name: &#34;policy: pe1 session to pe2 (ibgp) established&#34;
+    node: pe1
+    neighbor: 10.0.3.2
+  - type: route
+    name: &#34;policy: up1 receives our 10.100.0.0/24&#34;
+    node: up1
+    prefix: 10.100.0.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: up1 receives our 192.0.2.0/24&#34;
+    node: up1
+    prefix: 192.0.2.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: peer1 receives our 10.100.0.0/24&#34;
+    node: peer1
+    prefix: 10.100.0.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: peer1 receives our 192.0.2.0/24&#34;
+    node: peer1
+    prefix: 192.0.2.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: ce1 receives upstream route 203.0.113.0/24&#34;
+    node: ce1
+    prefix: 203.0.113.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: ce1 receives peer route 198.51.100.0/24&#34;
+    node: ce1
+    prefix: 198.51.100.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: ce1 receives the default route&#34;
+    node: ce1
+    prefix: 0.0.0.0/0
+    protocol: bgp
+    active: false
+  - type: ping
+    name: &#34;policy: ce1 reaches up1 host 203.0.113.1&#34;
+    node: ce1
+    source: 10.100.0.1
+    target: 203.0.113.1
+  - type: ping
+    name: &#34;policy: ce1 reaches peer1 host 198.51.100.1&#34;
+    node: ce1
+    source: 10.100.0.1
+    target: 198.51.100.1
+  - type: route
+    name: &#34;policy: up1 does not receive peer route 198.51.100.0/24 (no transit)&#34;
+    node: up1
+    hold: 20
+    prefix: 198.51.100.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: up1 does not receive infrastructure prefix 10.0.1.0/30&#34;
+    node: up1
+    hold: 20
+    prefix: 10.0.1.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: up1 does not receive infrastructure prefix 10.0.2.0/30&#34;
+    node: up1
+    hold: 20
+    prefix: 10.0.2.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: up1 does not receive infrastructure prefix 10.0.3.0/30&#34;
+    node: up1
+    hold: 20
+    prefix: 10.0.3.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: up1 does not receive infrastructure prefix 10.0.4.0/30&#34;
+    node: up1
+    hold: 20
+    prefix: 10.0.4.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: up1 does not receive infrastructure prefix 10.255.0.1/32&#34;
+    node: up1
+    hold: 20
+    prefix: 10.255.0.1/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: up1 does not receive infrastructure prefix 10.255.0.2/32&#34;
+    node: up1
+    hold: 20
+    prefix: 10.255.0.2/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive upstream route 203.0.113.0/24 (no transit)&#34;
+    node: peer1
+    hold: 20
+    prefix: 203.0.113.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive a default route from us&#34;
+    node: peer1
+    hold: 20
+    prefix: 0.0.0.0/0
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive infrastructure prefix 10.0.1.0/30&#34;
+    node: peer1
+    hold: 20
+    prefix: 10.0.1.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive infrastructure prefix 10.0.2.0/30&#34;
+    node: peer1
+    hold: 20
+    prefix: 10.0.2.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive infrastructure prefix 10.0.3.0/30&#34;
+    node: peer1
+    hold: 20
+    prefix: 10.0.3.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive infrastructure prefix 10.0.4.0/30&#34;
+    node: peer1
+    hold: 20
+    prefix: 10.0.4.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive infrastructure prefix 10.255.0.1/32&#34;
+    node: peer1
+    hold: 20
+    prefix: 10.255.0.1/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: peer1 does not receive infrastructure prefix 10.255.0.2/32&#34;
+    node: peer1
+    hold: 20
+    prefix: 10.255.0.2/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: ce1 does not receive infrastructure prefix 10.0.1.0/30&#34;
+    node: ce1
+    hold: 20
+    prefix: 10.0.1.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: ce1 does not receive infrastructure prefix 10.0.2.0/30&#34;
+    node: ce1
+    hold: 20
+    prefix: 10.0.2.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: ce1 does not receive infrastructure prefix 10.0.3.0/30&#34;
+    node: ce1
+    hold: 20
+    prefix: 10.0.3.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: ce1 does not receive infrastructure prefix 10.0.4.0/30&#34;
+    node: ce1
+    hold: 20
+    prefix: 10.0.4.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: ce1 does not receive infrastructure prefix 10.255.0.1/32&#34;
+    node: ce1
+    hold: 20
+    prefix: 10.255.0.1/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: ce1 does not receive infrastructure prefix 10.255.0.2/32&#34;
+    node: ce1
+    hold: 20
+    prefix: 10.255.0.2/32
+    protocol: bgp
+    present: false
+  - type: bgp_session
+    name: ce1-to-pe1
+    node: ce1
+    neighbor: 10.0.1.1
+    state: established
+  - type: bgp_session
+    name: pe2-to-pe1
+    node: pe2
+    neighbor: 10.0.3.1
+    state: established
+  - type: bgp_session
+    name: up1-to-pe1
+    node: up1
+    neighbor: 10.0.2.1
+    state: established
+  - type: bgp_session
+    name: peer1-to-pe2
+    node: peer1
+    neighbor: 10.0.4.1
+    state: established
+  - type: route
+    name: default-at-ce1
+    node: ce1
+    prefix: 0.0.0.0/0
+    protocol: bgp
+    present: true
+  - type: route
+    name: no-1-1-1-at-up1
+    node: up1
+    hold: 20
+    prefix: 1.1.1.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: no-8-8-8-at-up1
+    node: up1
+    hold: 20
+    prefix: 8.8.8.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: no-9-9-9-at-up1
+    node: up1
+    hold: 20
+    prefix: 9.9.9.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: no-1-1-1-at-peer1
+    node: peer1
+    hold: 20
+    prefix: 1.1.1.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: no-8-8-8-at-peer1
+    node: peer1
+    hold: 20
+    prefix: 8.8.8.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: no-9-9-9-at-peer1
+    node: peer1
+    hold: 20
+    prefix: 9.9.9.0/24
+    protocol: bgp
+    present: false
+  - type: bgp_route
+    name: peer-community-at-pe1
+    node: pe1
+    hold: 20
+    prefix: 198.51.100.0/24
+    communities: [&#34;65000:300&#34;]
+    without_communities: [&#34;65000:100&#34;, &#34;65000:200&#34;]
+  - type: bgp_route
+    name: peer-community-at-ce1
+    node: ce1
+    hold: 20
+    prefix: 198.51.100.0/24
+    communities: [&#34;65000:300&#34;]
+    without_communities: [&#34;65000:100&#34;, &#34;65000:200&#34;]
+</pre></details></section>
+<section class="card"><h2>Bounded config remediation</h2><h3>Attempt 1 · exit 0</h3><p>Restore pe2&#39;s peer1 inbound route-map to FROM-PEER so peer routes receive community 65000:300 and local-preference 200.</p><pre>--- a/configs/pe2.conf
+&#43;&#43;&#43; b/configs/pe2.conf
+@@
+-  neighbor 10.0.4.2 route-map ALLOW-ALL in
+&#43;  neighbor 10.0.4.2 route-map FROM-PEER in
+</pre></section>
+<section class="card"><h2>Fireworks Nexus telemetry</h2><div class="meta"><div><span class="label">Resolved model(s)</span>glm-5p3, deepseek-v4p1-flash-1214</div><div><span class="label">API calls</span>2</div><div><span class="label">Tokens</span>17677 total · 6239 prompt · 11438 completion · 0 cached</div></div><table><thead><tr><th>Call</th><th>Resolved model</th><th>Prompt</th><th>Completion</th><th>Cached</th><th>Total</th></tr></thead><tbody><tr><td>1</td><td>glm-5p3</td><td>3183</td><td>10852</td><td>0</td><td>14035</td></tr><tr><td>2</td><td>deepseek-v4p1-flash-1214</td><td>3056</td><td>586</td><td>0</td><td>3642</td></tr></tbody></table></section>
+<p class="footer">Generated by ChangeTwin. Netdryrun is used as an unmodified external CLI.</p>
+</main></body></html>

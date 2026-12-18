@@ -134,6 +134,32 @@ OUT_DIR=benchmarks/results/ensemble POLICY_FILE=benchmarks/corpus_policy.json EN
 
 ---
 
+## PR gate: `check-diff`
+
+Run ChangeTwin on a real config change between two lab directories (each holds `topology.clab.yml` and `configs/*.conf`). The topology file must be identical on both sides; only router configs may change. ChangeTwin derives minimal unique config edits from the directories, extracts the compact topology summary from the topology file and FRR configs (or uses `--topo`), plans checks with Nexus (or `--plan <json>` offline), runs the baseline test-the-tests filter and Netdryrun, and emits a review card and a PR comment.
+
+```bash
+./bin/changetwin check-diff \
+  --before path/to/before --after path/to/after \
+  --ticket "Change ticket text" \           # or --ticket-file ticket.md
+  --policy benchmarks/corpus_policy.json \  # optional standing policy
+  --max-fix 2 --html review.html --pr-comment comment.md \
+  --work /tmp/changetwin-check-diff-work
+```
+
+Options: `--topology <path>` (shared topology file), `--plan <offline plan json>` (zero-LLM), `--raw` (disable the baseline filter), `--json` (print the full Result JSON), `--topo <summary>` (override the derived topology summary).
+
+Exit codes:
+
+| Code | Meaning |
+| ---: | --- |
+| `0` | Approved: `ready_for_human_approval` or `fixed_ready_for_human_approval` (still requires human sign-off) |
+| `1` | Blocked / escalated: validation failed or no valid checks survived |
+| `2` | Inconclusive: Netdryrun returned exit 3 or the approval is blocked by an inconclusive baseline guard |
+| `3` | Usage or runtime error (bad flags, topology/config diff error, pipeline failure) |
+
+---
+
 ## Quickstart
 
 ### 1. Run Unit & Pipeline Tests (Works Offline on macOS / Linux)

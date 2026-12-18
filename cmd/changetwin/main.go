@@ -42,6 +42,10 @@ func main() {
 		runBenchmark(os.Args[2:])
 	case "sample-yaml":
 		runSampleYAML(os.Args[2:])
+	case "check-diff":
+		if code := runCheckDiff(os.Args[2:]); code != 0 {
+			os.Exit(code)
+		}
 	default:
 		printUsage()
 		os.Exit(2)
@@ -56,6 +60,7 @@ func printUsage() {
 	fmt.Println("  changetwin run-case      Run end-to-end validation for a JSON change case")
 	fmt.Println("  changetwin benchmark     Run ChangeTwin across a frozen corpus JSON and emit scorecard")
 	fmt.Println("  changetwin sample-yaml   Print a sample Netdryrun v0.4.3 YAML for pre-flight CLI verification")
+	fmt.Println("  changetwin check-diff    PR gate: validate config changes between two lab directories (exit 0 approved, 1 blocked, 2 inconclusive, 3 error)")
 }
 
 func runCheckEnv() {
@@ -190,7 +195,7 @@ func writeHTMLReport(path string, res pipeline.Result) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(html), 0o644)
+	return writeFileEnsuringDir(path, html)
 }
 
 func runBenchmark(args []string) {

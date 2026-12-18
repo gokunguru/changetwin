@@ -67,19 +67,9 @@ func ApplyEdits(workDir string, edits []Edit) error {
 		if err != nil {
 			return fmt.Errorf("edit %d: read %s: %w", i, cfgPath, err)
 		}
-		text := string(raw)
-
-		switch {
-		case edit.Replace != "":
-			count := strings.Count(text, edit.Replace)
-			if count != 1 {
-				return fmt.Errorf("edit %d (%s): replace snippet matched %d times (expected 1)", i, edit.Node, count)
-			}
-			text = strings.Replace(text, edit.Replace, edit.With, 1)
-		case edit.Append != "":
-			text = strings.TrimRight(text, "\n") + "\n" + strings.TrimRight(edit.Append, "\n") + "\n!\n"
-		default:
-			return fmt.Errorf("edit %d (%s): must specify replace or append", i, edit.Node)
+		text, err := applyEditText(string(raw), edit)
+		if err != nil {
+			return fmt.Errorf("edit %d (%s): %w", i, edit.Node, err)
 		}
 
 		if err := os.WriteFile(cfgPath, []byte(text), 0o644); err != nil {
@@ -87,6 +77,22 @@ func ApplyEdits(workDir string, edits []Edit) error {
 		}
 	}
 	return nil
+}
+
+// applyEditText applies one edit to a config string using Netdryrun's exact semantics.
+func applyEditText(text string, edit Edit) (string, error) {
+	switch {
+	case edit.Replace != "":
+		count := strings.Count(text, edit.Replace)
+		if count != 1 {
+			return "", fmt.Errorf("replace snippet matched %d times (expected 1)", count)
+		}
+		return strings.Replace(text, edit.Replace, edit.With, 1), nil
+	case edit.Append != "":
+		return strings.TrimRight(text, "\n") + "\n" + strings.TrimRight(edit.Append, "\n") + "\n!\n", nil
+	default:
+		return "", fmt.Errorf("must specify replace or append")
+	}
 }
 
 // FormatDiff renders edits into a compact token-lean unified-like diff for LLM prompts.
