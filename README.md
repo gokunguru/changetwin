@@ -10,17 +10,22 @@ Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–2
 
 ---
 
-## Benchmark Results (live Fireworks Nexus, Dec 17 2026)
+## Benchmark Results (live Fireworks Nexus, Dec 17–18 2026)
 
-ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/final/`](benchmarks/results/final/). Methodology, the miss analysis and the variance runs are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
+ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/`](benchmarks/results/) (`final/` for LLM-only, `policy/` for the standing-policy run). Methodology, the miss analysis, the variance runs and a fairness disclosure for the policy are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
 
 | Corpus | Strategy | Correct | Harmful caught | Safe blocked | Inconclusive |
 | --- | --- | ---: | ---: | ---: | ---: |
 | v1 (30 cases) | Netdryrun hand-written static intent (reference) | 24/30 | 14/19 | 1 | 0 |
-| v1 (30 cases) | ChangeTwin `--raw` (LLM checks, no baseline filter) | 22/30 | 12/19 | 1 | 0 |
-| v1 (30 cases) | **ChangeTwin (test-the-tests + fix loop)** | **23/30** | **13/19** | 1 | 0 |
+| v1 (30 cases) | ChangeTwin LLM-only (test-the-tests + fix loop) | 23/30 | 13/19 | 1 | 0 |
+| v1 (30 cases) | **ChangeTwin + standing policy (test-the-tests + fix loop)** | **26/30** | **17/19** | 2 | 0 |
 | v2 (17 deterministic) | Netdryrun hand-written static intent (reference) | 9/17 | 9/10 | 0 | 8 |
-| v2 (17 deterministic) | **ChangeTwin (test-the-tests + fix loop)** | **15/17** | 8/10 | 0 | **0** |
+| v2 (17 deterministic) | ChangeTwin LLM-only (test-the-tests + fix loop) | 15/17 | 8/10 | 0 | 0 |
+| v2 (17 deterministic) | **ChangeTwin + standing policy (test-the-tests + fix loop)** | **17/17** | **10/10** | 0 | **0** |
+
+With the standing policy, ChangeTwin catches 17 of 19 harmful v1 changes and every harmful v2 change (11/11 including case 18), and the bounded loop repairs 11 of the 17 caught v1 changes and 9 of the 11 caught v2 changes. The two remaining v1 harmful misses are structural (12 is a no-op on FRR 10.4.1, 21 is untestable under v1's import filter); the two v1 false blocks (03, 06) came from checks that can never pass, which the new deterministic lint now rejects. The policy is compiled from neighbor roles, not from the reference intent file; see the disclosure in the analysis.
+
+The bullets below describe the LLM-only run (Dec 17), which is the pure "checks written by the model" result.
 
 - **The checks are generated, not hand-written.** ChangeTwin starts from the ticket and the diff alone. On v1 it comes within one case of a suite written by the maintainers, and on v2 it beats that suite by 6 cases.
 - **Latent risks get a verdict instead of exit 3.**
@@ -101,6 +106,32 @@ flowchart TD
 
 ---
 
+## Standing Policy, Nexus Ensemble, Plan Prefetch and Check Lint
+
+### Standing valley-free policy
+
+`--policy benchmarks/corpus_policy.json` compiles protection checks from neighbor roles: established sessions, export of our and customer prefixes to upstreams and peers, customer reachability including pings, no transit between external neighbors, and no default or infrastructure leaks. Policy checks are always merged and cannot be dropped by the model. Model duplicates are deduplicated by assertion signature, keeping the longest hold, and every check is still filtered on the baseline. The LLM writes the change-specific checks; the policy is the deterministic floor.
+
+### Nexus ensemble
+
+`--ensemble auto,glm-latest,kimi-latest` plans with several Nexus models in parallel on identical opaque inputs. Valid items are merged by assertion signature, scenario names are kept unique, and merged scenarios are capped at 4. The primary model supplies the intent and all config fixes; one failing member does not fail the plan.
+
+### Plan prefetch
+
+`--prefetch N` lets Nexus plan the next N cases while the single serialized lab runs the current one. Every completion is capped by `max_tokens` (`FIREWORKS_MAX_TOKENS`, default 32768), and an empty, truncated, or invalid JSON answer gets one retry.
+
+### Deterministic check lint
+
+The baseline filter keeps a desired-effect check because it FAILS on the baseline, but a check that can never pass also fails there and would block every change. `internal/lint` rejects two such shapes before any lab run, with zero LLM: a `bgp_route` `as_path` that does not end with the prefix's origin AS (from the policy file), and a `protocol: bgp` route check on the router that originates the prefix itself (its RIB holds the static or connected route). Replayed on every check kept by the policy run, it rejects exactly the checks behind the two v1 false blocks (03 and 06) and one redundant check of v1 25, which the standing policy still catches.
+
+```bash
+OUT_DIR=benchmarks/results/policy POLICY_FILE=benchmarks/corpus_policy.json PREFETCH=3 ./scripts/run_ablation.sh
+
+OUT_DIR=benchmarks/results/ensemble POLICY_FILE=benchmarks/corpus_policy.json ENSEMBLE=auto,glm-latest,kimi-latest PREFETCH=3 SKIP_RAW=1 ./scripts/run_ablation.sh
+```
+
+---
+
 ## Quickstart
 
 ### 1. Run Unit & Pipeline Tests (Works Offline on macOS / Linux)
@@ -176,13 +207,27 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed pipeline dia
 - `internal/nexus/` — OpenAI-compatible client targeting Fireworks inference endpoints
 - `internal/netdryrun/` — Canonical YAML renderer, validator, CLI runner (`validate`/`run`/`check`), and failure parser
 - `internal/corpus/` — Base topology cloner, case edit applier, and unified diff formatter
-- `internal/planner/` — Compact ticket/diff prompter, strict JSON validator, and offline `StaticPlanner`
+- `internal/planner/` — Compact ticket/diff prompter, strict JSON validator, parallel Nexus ensemble, and offline `StaticPlanner`
+- `internal/policy/` — Standing valley-free policy compiler for neighbor-role protection checks
+- `internal/lint/` — Deterministic rejection of checks that can never pass (origin-AS `as_path`, self-originated "via bgp" routes)
 - `internal/filter/` — Deterministic `"test-the-tests"` baseline evaluator and loop guardrails (`ValidateConfigPatch`)
-- `internal/pipeline/` — End-to-end orchestrator with SHA-256 check immutability and Markdown audit handoffs
+- `internal/pipeline/` — End-to-end orchestrator with SHA-256 check immutability, plan prefetch, and Markdown audit handoffs
 - `internal/benchmark/` — Resumable JSONL runner, confusion-matrix scorer, and Markdown scorecard reporter
+- `benchmarks/corpus_policy.json` — Standing neighbor-role policy for the benchmark topology
 - `scripts/export_corpus.py` — Strips ground-truth `expected`/`rationale` spoilers into neutral change tickets (`benchmarks/corpus_v1.json`)
 - `scripts/demo.sh` — Reproducible safe-approval and caught-plus-remediated demo with HTML review cards
 - `scripts/run_ablation.sh` / `scripts/run_research.sh` — Locked, resumable primary and variance/model-comparison runs
+- `.github/workflows/ci.yml` — Continuous integration workflow
+
+---
+
+## Next Steps
+
+- Add a GitHub Action / PR mode that comments the review card on a pull request.
+- Accept a real `git diff` as input instead of corpus edits.
+- Support multi-vendor labs with other containerlab NOS images, as far as Netdryrun supports them.
+- Derive policy files from an existing source of truth such as NetBox or IRR.
+- Extend the deterministic check lint (`internal/lint`) beyond its first two rules as new impossible-check shapes show up.
 
 ---
 

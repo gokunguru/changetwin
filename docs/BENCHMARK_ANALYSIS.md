@@ -143,6 +143,51 @@ On these cases, the model routing did not change any verdict. Only v1 21 is miss
   - 10 of 13 caught harmful v1 changes and 7 of 9 v2 changes were repaired within 2 config-only attempts, with the validated-check SHA-256 unchanged.
   - The rest were escalated to a human.
 
+## Standing Policy Run (Dec 18 2026)
+
+Source: [`benchmarks/results/policy/`](../benchmarks/results/policy/), produced by `scripts/run_ablation.sh` with `POLICY_FILE=benchmarks/corpus_policy.json PREFETCH=3`. It ran in one pass: no model errors, no resumes, no HTTP 429s.
+
+**What changed.** The LLM still writes the change-specific checks. In addition, 28 protection checks are compiled deterministically from the neighbor roles in [`benchmarks/corpus_policy.json`](../benchmarks/corpus_policy.json) (`internal/policy`):
+- every BGP session is established;
+- our aggregate and customer prefixes reach the upstream and the peer;
+- the customer receives the upstream and peer routes and the default, and can ping both external hosts;
+- valley-free: nothing learned from the upstream or the peer, including the default, is announced to the other one;
+- infrastructure subnets and loopbacks never leave the AS.
+
+The model cannot drop these checks, and they still go through the baseline filter like any other candidate. All 28 passed on both baselines and were kept in every case.
+
+**Fairness disclosure.** This policy overlaps the pre-registered reference intent's invariants I1–I4 (sessions, propagation, no leak, reachability), because both describe the same standard edge-network policy. It was written from the topology roles in `CLAUDE.md`, not copied from `specs/intent.yml`, and it contains no per-case knowledge and no exact prefix counts (the reference's I5 `max: 2` is not reproduced; that is what false-blocks v1 06 in the static suite). The tickets, prompts and model inputs are unchanged.
+
+| Corpus | Strategy | Correct | Harmful caught | Harmful approved | Safe blocked | Auto-fixed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| v1 (30) | Netdryrun static intent checks (reference) | 24/30 | 14/19 | 5 | 1 | – |
+| v1 (30) | LLM-only ChangeTwin (Dec 17 final) | 23/30 | 13/19 | 6 | 1 | 10 |
+| v1 (30) | Policy + LLM `--raw` (no baseline filter) | 27/30 | 17/19 | 2 | 1 | – |
+| v1 (30) | **Policy + LLM, test-the-tests + fix loop** | **26/30** | **17/19** | 2 | 2 | 11 |
+| v2 (17 det.) | Netdryrun static intent checks (reference) | 9/17 | 9/10 | 0 | 0 | – |
+| v2 (17 det.) | LLM-only ChangeTwin (Dec 17 final) | 15/17 | 8/10 | 2 | 0 | 6 |
+| v2 (17 det.) | **Policy + LLM, test-the-tests + fix loop** | **17/17** | **10/10** | 0 | 0 | 8 |
+| v2 (all 18) | Policy + LLM, test-the-tests + fix loop | 18/18 | 11/11 | 0 | 0 | 9 |
+
+| Run | Nexus calls | Total tokens | Summed case time | Median per case |
+| --- | ---: | ---: | ---: | ---: |
+| v1 `--raw` | 31 | 400,021 | 79 min | 94 s |
+| v1 test-the-tests | 56 | 477,480 | 202 min | 382 s |
+| v2 test-the-tests | 33 | 344,686 | 130 min | 383 s |
+
+Per-case times include waiting for the shared lab; with prefetch, a case's planning has usually finished before its lab slot starts, so the planning time largely disappears from the wall clock. The extra calls in v1 test-the-tests are config-fix proposals.
+
+**What the policy fixed.** v1 14, 17, 19 and 24, the four "every generated check still passed" misses of the LLM-only run, are all caught: the peer session going idle, the default route reaching peer1, and the customer pings failing. On v2, 02 and 14 are now caught too, so every harmful v2 change is caught, and 9 of 11 were repaired by the bounded config-only loop with the validated-check SHA-256 unchanged.
+
+**Remaining v1 misses (test-the-tests):**
+- **12** (FRR no-op, pre-registered label) and **21** (not catchable in v1): structural, as in every run.
+- **03** (safe prepend, false block): the model's desired-effect check expected the AS path `65000 65000 65000` at peer1. The real path after the prepend is `65000 65000 65000 65100`: the prepend worked, but the check forgot the origin AS, so it failed before and after the change.
+- **06** (safe new customer /24, false block): the model checked that ce1 holds `10.100.1.0/24` "via bgp". ce1 originates that prefix (static route + `network`), so its RIB shows the static route, never a BGP one. pe1, up1 and peer1 all received the new prefix.
+
+The `--raw` run scores one more than test-the-tests (27 vs 26) because its sample happened not to contain such a check for 06. Both runs catch the same 17 harmful changes.
+
+**Follow-up: deterministic check lint.** Both false blocks are checks that can never pass, whatever the change: the baseline filter keeps them because a desired effect must fail on the baseline. `internal/lint` now rejects these two shapes before any lab run, with zero LLM: a `bgp_route` `as_path` that does not end with the prefix's origin AS, and a `protocol: bgp` route check on the router that originates the prefix. Replayed offline on every check kept in this run, the lint rejects exactly three checks: the two above and one redundant check of v1 25 (`192.0.3.0/24` "via bgp" on pe1), which remains caught by two standing-policy failures. The lint was written after seeing these results, so this run's scores are reported as measured, without it.
+
 ## Known Corpus Constraints and Failure Taxonomy
 
 - **v1 case 12 is a no-op on FRR 10.4.1.** The Netdryrun maintainers verified that dropping `send-community` on the iBGP session changes nothing observable on this lab. Every ChangeTwin pass predicts `safe`, which is the physically correct answer, but the pre-registered `unsafe` label makes it a miss in every table.

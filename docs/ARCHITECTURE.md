@@ -116,3 +116,12 @@ Each pipeline result includes:
 - per-call Fireworks `ResolvedModel`, prompt/completion/cached/total token counts when returned by the API.
 
 Benchmark runs append resumable JSONL records and write a full `result.json` under each case work directory. `run-case --html <file>` emits a self-contained review card using Go `html/template` contextual escaping. Markdown and HTML reports always end at a human approval gate; neither deploys to production.
+
+## Deterministic Check Lint
+
+`internal/lint` runs after the standing policy is merged and before any lab run, with zero LLM. The baseline filter keeps a desired-effect check because it fails on the baseline; a check that can never pass fails there too and would block every change. The lint rejects two such shapes, and records each rejection in the audit trail like a schema rejection:
+
+- a `bgp_route` check whose `as_path` does not end with the prefix's origin AS (taken from the policy file's `asn` fields and aggregates). Checks inside `inject_routes` scenarios are exempt, since injected routes carry the scenario's own path.
+- a `route` check with `protocol: bgp` (present and active) on the router that originates the prefix: a policy neighbor's own prefixes, or a `network P` line added by the change. That router's RIB holds the static or connected route, never a BGP route.
+
+The config-fix proposer also retries once on an empty, truncated or invalid answer, like the planner; a deliberate "zero edits" answer is not retried.
