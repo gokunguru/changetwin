@@ -179,6 +179,50 @@ func runCheckDiffCLI(t *testing.T, mode string, args ...string) (string, int) {
 	return "", -1
 }
 
+func TestCLICheckDiffRejectsWorkContainingInputs(t *testing.T) {
+	root := t.TempDir()
+	before := filepath.Join(root, "baseline")
+	after := filepath.Join(root, "after")
+	for _, dir := range []string{before, after} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(before, "keep.conf")
+	if err := os.WriteFile(marker, []byte("do not delete"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runCheckDiffCLI(t, "",
+		"--work", root, "--before", before, "--after", after, "--ticket", "change")
+	if code != 3 || !strings.Contains(out, "overlaps") {
+		t.Fatalf("expected overlap error exit 3, got %d: %s", code, out)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "do not delete" {
+		t.Fatalf("input lab was modified: data=%q err=%v", data, err)
+	}
+}
+
+func TestValidateCheckDiffPathsRejectsNestedAndAliasedPaths(t *testing.T) {
+	root := t.TempDir()
+	before := filepath.Join(root, "before")
+	after := filepath.Join(root, "after")
+	for _, dir := range []string{before, after} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := validateCheckDiffPaths(before, after, filepath.Join(before, "work")); err == nil {
+		t.Fatal("expected work-inside-before overlap to be rejected")
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(before, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCheckDiffPaths(before, alias, filepath.Join(root, "work")); err == nil {
+		t.Fatal("expected symlinked before/after alias overlap to be rejected")
+	}
+}
+
 func TestCLICheckDiffOfflinePlanExitCodes(t *testing.T) {
 	before, after, planPath, work := writeCheckDiffFixture(t)
 	root := filepath.Dir(planPath)

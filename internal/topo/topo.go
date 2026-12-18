@@ -23,6 +23,13 @@ type Topology struct {
 // ParseTopology reads topology.nodes and topology.links from a containerlab YAML
 // file. It understands the standard block layout plus inline or block endpoints.
 func ParseTopology(path string) (Topology, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Topology{}, fmt.Errorf("read topology %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return Topology{}, fmt.Errorf("read topology %s: not a regular file", path)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Topology{}, fmt.Errorf("read topology %s: %w", path, err)

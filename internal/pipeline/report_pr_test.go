@@ -51,10 +51,10 @@ func TestFormatPRComment(t *testing.T) {
 		"### 🛠️ ChangeTwin PR gate — `fixed_ready_for_human_approval`",
 		"**Verdict:** fixed_ready_for_human_approval · safe: `true` · validated checks SHA-256: `deadbeef`",
 		"**Intent:** Allow one prefix across two lines",
-		"Is 10.0.0.0/8 | 192.0.2.0/24 intended?",
+		"Is 10.0.0.0/8 \\| 192.0.2.0/24 intended?",
 		"**Test the tests** (unmodified pre-change baseline): 1 kept, 1 rejected",
 		"| KEPT | `keep-me` | protection | 0 | protection invariant holds |",
-		"| REJECTED | `bad\\|id` | desired_effect | 0 | already passes \\| weak check |",
+		"| REJECTED | `bad\\|id` | desired\\_effect | 0 | already passes \\| weak check |",
 		"**Netdryrun initial candidate:** exit 1 · 1 passed · 1 failed",
 		"**[FAIL]** `reject \\| bogon` — unexpectedly present via bgp",
 		"**Netdryrun final candidate:** exit 0 · 2 passed · 0 failed",
@@ -72,6 +72,37 @@ func TestFormatPRComment(t *testing.T) {
 		if strings.Contains(got, bad) {
 			t.Errorf("PR comment contains unescaped table content %q", bad)
 		}
+	}
+}
+
+func TestFormatPRCommentEscapesMarkdownInjection(t *testing.T) {
+	payload := "![status](https://example.invalid/x)"
+	res := Result{
+		Outcome:        OutcomeEscalateHumanReview,
+		Intent:         schema.Intent{Summary: payload, Ambiguities: []string{"<!-- hide following content"}},
+		GuardNote:      payload,
+		EscalationNote: payload,
+		BaselineAudits: []BaselineAudit{{
+			Check:    planner.PlannedCheck{ID: `bad\|id`, Kind: schema.KindProtection},
+			Decision: filter.Decision{Reason: payload},
+		}},
+		CandidateResult: netdryrun.RunResult{Failures: []netdryrun.CheckOutcome{{Status: "FAIL", Check: "check", Reason: payload}}},
+		FixAttempts:     []FixAttempt{{Attempt: 1, Summary: payload}},
+	}
+	got := FormatPRComment(res)
+	if strings.Contains(got, payload) || strings.Contains(got, "<!--") {
+		t.Fatalf("PR comment contains active Markdown/HTML injection:\n%s", got)
+	}
+	for _, want := range []string{`\!\[status\](https://example.invalid/x)`, `\<\!-- hide following content`, `bad\\\|id`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("PR comment missing escaped text %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestEscapeCellEscapesBackslashBeforePipe(t *testing.T) {
+	if got, want := escapeCell(`bad\|id`), `bad\\\|id`; got != want {
+		t.Fatalf("escapeCell: got %q, want %q", got, want)
 	}
 }
 

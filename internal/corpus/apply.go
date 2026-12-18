@@ -83,12 +83,17 @@ func ApplyEdits(workDir string, edits []Edit) error {
 func applyEditText(text string, edit Edit) (string, error) {
 	switch {
 	case edit.Replace != "":
-		count := strings.Count(text, edit.Replace)
+		count := countOverlapping(text, edit.Replace)
 		if count != 1 {
 			return "", fmt.Errorf("replace snippet matched %d times (expected 1)", count)
 		}
 		return strings.Replace(text, edit.Replace, edit.With, 1), nil
 	case edit.Append != "":
+		if text == "" {
+			// An append to an empty file creates its exact contents; there is no
+			// existing line to terminate and no implicit "!" terminator.
+			return edit.Append, nil
+		}
 		return strings.TrimRight(text, "\n") + "\n" + strings.TrimRight(edit.Append, "\n") + "\n!\n", nil
 	default:
 		return "", fmt.Errorf("must specify replace or append")

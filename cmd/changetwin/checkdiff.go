@@ -42,7 +42,7 @@ func runCheckDiff(args []string) int {
 	htmlOut := fs.String("html", "", "Optional path for a self-contained HTML human-review card")
 	prCommentOut := fs.String("pr-comment", "", "Optional path for a Markdown PR comment")
 	jsonOut := fs.Bool("json", false, "Print the full Result JSON to stdout")
-	workDir := fs.String("work", "/tmp/changetwin-check-diff-work", "Scratch directory for baseline/candidate labs")
+	workDir := fs.String("work", "", "Scratch directory for baseline/candidate labs (default: fresh temporary directory)")
 	topoOverride := fs.String("topo", "", "Optional compact topology summary override (default: derived from topology + configs)")
 
 	if err := fs.Parse(args); err != nil {
@@ -80,6 +80,17 @@ func runCheckDiff(args []string) int {
 	}
 	if strings.TrimSpace(ticketText) == "" {
 		return fail("change ticket is empty")
+	}
+	if strings.TrimSpace(*workDir) == "" {
+		freshWork, err := os.MkdirTemp("", "changetwin-check-diff-")
+		if err != nil {
+			return fail("create temporary work directory: %v", err)
+		}
+		*workDir = freshWork
+		defer os.RemoveAll(freshWork)
+	}
+	if err := validateCheckDiffPaths(*beforeDir, *afterDir, *workDir); err != nil {
+		return fail("unsafe directory layout: %v", err)
 	}
 
 	edits, err := corpus.EditsFromDirs(*beforeDir, *afterDir)
@@ -186,6 +197,78 @@ func runCheckDiff(args []string) int {
 	default:
 		return checkDiffExitBlocked
 	}
+}
+
+func validateCheckDiffPaths(before, after, work string) error {
+	paths := make(map[string]string, 4)
+	for name, path := range map[string]string{
+		"before":     before,
+		"after":      after,
+		"work":       work,
+		"input-base": filepath.Join(work, "input-base"),
+	} {
+		canonical, err := canonicalPath(path)
+		if err != nil {
+			return fmt.Errorf("resolve %s path: %w", name, err)
+		}
+		paths[name] = canonical
+	}
+	for _, pair := range [][2]string{
+		{"before", "after"},
+		{"before", "work"},
+		{"after", "work"},
+		{"before", "input-base"},
+		{"after", "input-base"},
+	} {
+		left, right := paths[pair[0]], paths[pair[1]]
+		if pathsOverlap(left, right) {
+			return fmt.Errorf("%s (%s) overlaps %s (%s)", pair[0], left, pair[1], right)
+		}
+	}
+	return nil
+}
+
+func canonicalPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	if !os.IsNotExist(err) {
+		return "", err
+	}
+
+	// EvalSymlinks requires the whole path to exist. Resolve the nearest
+	// existing ancestor, then reattach the non-existent suffix.
+	var suffix []string
+	current := abs
+	for {
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", err
+		}
+		suffix = append([]string{filepath.Base(current)}, suffix...)
+		current = parent
+		resolved, parentErr := filepath.EvalSymlinks(current)
+		if parentErr == nil {
+			parts := append([]string{resolved}, suffix...)
+			return filepath.Clean(filepath.Join(parts...)), nil
+		}
+		if !os.IsNotExist(parentErr) {
+			return "", parentErr
+		}
+	}
+}
+
+func pathsOverlap(a, b string) bool {
+	contains := func(parent, child string) bool {
+		rel, err := filepath.Rel(parent, child)
+		return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
+	}
+	return contains(a, b) || contains(b, a)
 }
 
 func writeFileEnsuringDir(path, content string) error {

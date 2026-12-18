@@ -23,13 +23,23 @@ func SummaryFrom(topologyPath, configsDir string) (string, error) {
 	}
 	configs := make(map[string]*nodeConfig, len(topo.Nodes))
 	for _, name := range topo.Nodes {
+		if !validNodeName(name) {
+			return "", fmt.Errorf("invalid topology node name %q", name)
+		}
 		path := filepath.Join(configsDir, name+".conf")
-		data, err := os.ReadFile(path)
+		info, err := os.Lstat(path)
 		if err != nil {
 			if os.IsNotExist(err) {
 				configs[name] = &nodeConfig{name: name}
 				continue
 			}
+			return "", fmt.Errorf("read config for %s: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("config for %s is not a regular file", name)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
 			return "", fmt.Errorf("read config for %s: %w", name, err)
 		}
 		configs[name] = parseFRR(name, string(data))
@@ -224,6 +234,11 @@ func SummaryFrom(topologyPath, configsDir string) (string, error) {
 	return strings.Join(parts, ". ") + ".", nil
 }
 
+func validNodeName(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, `/\`) && !filepath.IsAbs(name)
+}
+
 func endpointNode(endpoint string) string {
 	if idx := strings.LastIndexByte(endpoint, ':'); idx >= 0 {
 		return endpoint[:idx]
@@ -287,6 +302,25 @@ type neighborConfig struct {
 	defaultOriginate bool
 }
 
+type prefixListEntry struct {
+	seq    string
+	action string
+	prefix string
+	ge     string
+	le     string
+}
+
+func (e prefixListEntry) String() string {
+	parts := []string{"seq", e.seq, e.action, e.prefix}
+	if e.ge != "" {
+		parts = append(parts, "ge", e.ge)
+	}
+	if e.le != "" {
+		parts = append(parts, "le", e.le)
+	}
+	return strings.Join(parts, " ")
+}
+
 type routeMapEntry struct {
 	action           string
 	seq              string
@@ -313,6 +347,7 @@ type nodeConfig struct {
 	staticRoutes     []staticRoute
 	routeMaps        map[string][]routeMapEntry
 	routeMapOrder    []string
+	prefixLists      map[string][]prefixListEntry
 	communityLists   map[string][]string
 	redistribute     []string
 	defaultOriginate bool
@@ -364,7 +399,15 @@ func (c *nodeConfig) describeRouteMap(name string, communitySeen map[string]bool
 			bits = append(bits, head)
 		}
 		for _, pl := range e.matchPrefixLists {
-			bits = append(bits, "match prefix-list "+pl)
+			if entries := c.prefixLists[pl]; len(entries) > 0 {
+				rendered := make([]string, 0, len(entries))
+				for _, entry := range entries {
+					rendered = append(rendered, entry.String())
+				}
+				bits = append(bits, fmt.Sprintf("match prefix-list %s[%s]", pl, strings.Join(rendered, "; ")))
+			} else {
+				bits = append(bits, "match prefix-list "+pl)
+			}
 		}
 		for _, cl := range e.matchCommunities {
 			if vals := c.communityLists[cl]; len(vals) > 0 && !communitySeen[cl] {
@@ -392,6 +435,7 @@ func parseFRR(name, text string) *nodeConfig {
 	cfg := &nodeConfig{
 		name:           name,
 		routeMaps:      map[string][]routeMapEntry{},
+		prefixLists:    map[string][]prefixListEntry{},
 		communityLists: map[string][]string{},
 	}
 	section := ""
@@ -436,8 +480,18 @@ func parseFRR(name, text string) *nodeConfig {
 				}
 				cfg.routeMaps[sectionName] = append(cfg.routeMaps[sectionName], routeMapEntry{action: fields[2], seq: seq})
 				currentRM = len(cfg.routeMaps[sectionName]) - 1
-			case len(fields) >= 5 && fields[0] == "ip" && fields[1] == "prefix-list":
-				// ip prefix-list NAME seq N permit PREFIX [le N] [ge N]
+			case len(fields) >= 7 && fields[0] == "ip" && fields[1] == "prefix-list" && fields[3] == "seq":
+				// ip prefix-list NAME seq N permit PREFIX [ge N] [le N]
+				entry := prefixListEntry{seq: fields[4], action: fields[5], prefix: fields[6]}
+				for i := 7; i+1 < len(fields); i += 2 {
+					switch fields[i] {
+					case "ge":
+						entry.ge = fields[i+1]
+					case "le":
+						entry.le = fields[i+1]
+					}
+				}
+				cfg.prefixLists[fields[2]] = append(cfg.prefixLists[fields[2]], entry)
 				section = "prefix-list"
 				sectionName = fields[2]
 			case len(fields) >= 5 && fields[0] == "bgp" && fields[1] == "community-list":

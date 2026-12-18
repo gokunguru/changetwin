@@ -178,6 +178,67 @@ router bgp 4200000100
 	}
 }
 
+func TestSummaryIncludesMatchedPrefixListDefinitions(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "topology.clab.yml"), `name: fixture
+topology:
+  nodes:
+    edge:
+      binds: []
+`)
+	writeFile(t, filepath.Join(dir, "configs", "edge.conf"), `ip prefix-list CUST-IN seq 5 permit 10.100.0.0/16 le 24
+route-map FROM-CUST permit 10
+ match ip address prefix-list CUST-IN
+router bgp 100
+ neighbor 192.0.2.1 remote-as 200
+ neighbor 192.0.2.1 route-map FROM-CUST in
+`)
+	got, err := SummaryFrom(filepath.Join(dir, "topology.clab.yml"), filepath.Join(dir, "configs"))
+	if err != nil {
+		t.Fatalf("SummaryFrom: %v", err)
+	}
+	want := "match prefix-list CUST-IN[seq 5 permit 10.100.0.0/16 le 24]"
+	if !strings.Contains(got, want) {
+		t.Fatalf("summary missing %q:\n%s", want, got)
+	}
+}
+
+func TestSummaryRejectsTopologyNodePathTraversal(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "topology.clab.yml"), `name: fixture
+topology:
+  nodes:
+    ../outside:
+      binds: []
+`)
+	_, err := SummaryFrom(filepath.Join(dir, "topology.clab.yml"), filepath.Join(dir, "configs"))
+	if err == nil || !strings.Contains(err.Error(), "invalid topology node name") {
+		t.Fatalf("expected node-name traversal rejection, got %v", err)
+	}
+}
+
+func TestSummaryRejectsSymlinkedConfig(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "topology.clab.yml"), `name: fixture
+topology:
+  nodes:
+    edge:
+      binds: []
+`)
+	outside := filepath.Join(dir, "outside.conf")
+	writeFile(t, outside, "router bgp 100\n")
+	if err := os.MkdirAll(filepath.Join(dir, "configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "configs", "edge.conf")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := SummaryFrom(filepath.Join(dir, "topology.clab.yml"), filepath.Join(dir, "configs"))
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("expected symlink rejection, got %v", err)
+	}
+}
+
 func TestSummaryCorpusBaseLab(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {

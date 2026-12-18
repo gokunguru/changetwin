@@ -251,6 +251,81 @@ func TestEditsFromDirsIgnoresEmptyNewConfigFile(t *testing.T) {
 	}
 }
 
+func TestEditsFromDirsOneLineTerminatorAppendDoesNotPanic(t *testing.T) {
+	beforeFiles := map[string]string{
+		"topology.clab.yml": testTopology,
+		"configs/r1.conf":   "B\n A\n",
+	}
+	afterFiles := map[string]string{
+		"topology.clab.yml": testTopology,
+		"configs/r1.conf":   "B\n A\n!\n",
+	}
+	edits := roundTrip(t, beforeFiles, afterFiles)
+	if len(edits) != 1 || edits[0].Replace == "" {
+		t.Fatalf("expected replace fallback for overlapping append prefix/suffix, got %+v", edits)
+	}
+}
+
+func TestEditsFromDirsOverlappingRepeatedAnchorsRoundTrip(t *testing.T) {
+	beforeFiles := map[string]string{
+		"topology.clab.yml": testTopology,
+		"configs/r1.conf":   "\n\n\n",
+	}
+	afterFiles := map[string]string{
+		"topology.clab.yml": testTopology,
+		"configs/r1.conf":   "\nB\n",
+	}
+	edits := roundTrip(t, beforeFiles, afterFiles)
+	if len(edits) == 0 {
+		t.Fatal("expected edits")
+	}
+}
+
+func TestEditsFromDirsEmptyConfigBecomesNonEmpty(t *testing.T) {
+	beforeFiles := map[string]string{
+		"topology.clab.yml": testTopology,
+		"configs/r1.conf":   "",
+	}
+	afterFiles := map[string]string{
+		"topology.clab.yml": testTopology,
+		"configs/r1.conf":   "router bgp 100\n",
+	}
+	edits := roundTrip(t, beforeFiles, afterFiles)
+	if len(edits) != 1 || edits[0].Append != "router bgp 100\n" {
+		t.Fatalf("expected byte-exact append to empty config, got %+v", edits)
+	}
+}
+
+func TestEditsFromDirsRejectsSymlinkedConfigs(t *testing.T) {
+	root := t.TempDir()
+	before := filepath.Join(root, "before")
+	after := filepath.Join(root, "after")
+	for _, dir := range []string{before, after} {
+		writeLab(t, dir, map[string]string{"topology.clab.yml": testTopology})
+		if err := os.MkdirAll(filepath.Join(dir, "configs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outsideBefore := filepath.Join(root, "outside-before.conf")
+	outsideAfter := filepath.Join(root, "outside-after.conf")
+	if err := os.WriteFile(outsideBefore, []byte("router bgp 100\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsideAfter, []byte("router bgp 200\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideBefore, filepath.Join(before, "configs", "r1.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideAfter, filepath.Join(after, "configs", "r1.conf")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := EditsFromDirs(before, after)
+	if err == nil || !strings.Contains(err.Error(), "non-regular file") {
+		t.Fatalf("expected symlink rejection, got %v", err)
+	}
+}
+
 func TestFormatUnifiedDiff(t *testing.T) {
 	diff := FormatUnifiedDiff([]Edit{
 		{Node: "r1", Replace: "old line\n", With: "new line\n"},

@@ -28,8 +28,8 @@ func EditsFromDirs(before, after string) ([]Edit, error) {
 		return nil, fmt.Errorf("after directory %q is not a readable directory", after)
 	}
 
-	beforeTopo, beforeTopoErr := os.ReadFile(filepath.Join(before, "topology.clab.yml"))
-	afterTopo, afterTopoErr := os.ReadFile(filepath.Join(after, "topology.clab.yml"))
+	beforeTopo, beforeTopoErr := readRegularFile(filepath.Join(before, "topology.clab.yml"))
+	afterTopo, afterTopoErr := readRegularFile(filepath.Join(after, "topology.clab.yml"))
 	switch {
 	case beforeTopoErr == nil && afterTopoErr == nil:
 		if !bytes.Equal(beforeTopo, afterTopo) {
@@ -117,6 +117,17 @@ func isConfigPath(rel string) bool {
 	return filepath.Dir(rel) == "configs" && strings.HasSuffix(rel, ".conf")
 }
 
+func readRegularFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.ReadFile(path)
+}
+
 func listFiles(root string) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -125,6 +136,13 @@ func listFiles(root string) (map[string][]byte, error) {
 		}
 		if d.IsDir() {
 			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("lab contains non-regular file %s", path)
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -159,9 +177,12 @@ func editsForConfig(node, before, after string) ([]Edit, error) {
 // appendEdit detects the case where after is exactly before plus appended lines
 // using ApplyEdits' append semantics (a trailing "!" terminator is added).
 func appendEdit(node, before, after string) (Edit, bool) {
+	if before == "" {
+		return Edit{Node: node, Append: after}, after != ""
+	}
 	trimmedBefore := strings.TrimRight(before, "\n")
 	prefix := trimmedBefore + "\n"
-	if !strings.HasPrefix(after, prefix) || len(after) <= len(prefix) {
+	if !strings.HasPrefix(after, prefix) || len(after) < len(prefix)+len("\n!\n") {
 		return Edit{}, false
 	}
 	if !strings.HasSuffix(after, "\n!\n") {
@@ -226,7 +247,7 @@ func replaceEdits(node, before, after string) ([]Edit, error) {
 			}
 			anchorOld = strings.Join(oldLines[h.oldStart-up:h.oldEnd+down], "")
 			anchorNew = strings.Join(newLines[h.newStart-up:h.newEnd+down], "")
-			if anchorOld != "" && strings.Count(cur, anchorOld) == 1 {
+			if anchorOld != "" && countOverlapping(cur, anchorOld) == 1 {
 				found = true
 				break
 			}
@@ -248,6 +269,22 @@ func replaceEdits(node, before, after string) ([]Edit, error) {
 		cur = strings.Replace(cur, anchorOld, anchorNew, 1)
 	}
 	return edits, nil
+}
+
+func countOverlapping(s, substr string) int {
+	if substr == "" {
+		return 0
+	}
+	count := 0
+	for offset := 0; offset <= len(s)-len(substr); {
+		idx := strings.Index(s[offset:], substr)
+		if idx < 0 {
+			break
+		}
+		count++
+		offset += idx + 1
+	}
+	return count
 }
 
 func splitLinesKeep(s string) []string {

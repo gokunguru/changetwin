@@ -116,12 +116,9 @@ func writePRFailures(b *strings.Builder, failures []netdryrun.CheckOutcome) {
 
 // escapeCell makes arbitrary text safe inside a Markdown table cell.
 func escapeCell(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "|", `\|`)
+	s = normalizeOneLine(s)
 	s = strings.ReplaceAll(s, "`", "'")
-	s = strings.TrimSpace(s)
+	s = escapeMarkdownText(s)
 	if s == "" {
 		return "—"
 	}
@@ -129,10 +126,31 @@ func escapeCell(s string) string {
 }
 
 func oneLine(s string) string {
+	return escapeMarkdownText(normalizeOneLine(s))
+}
+
+func normalizeOneLine(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "\r", " ")
 	return strings.TrimSpace(s)
+}
+
+// escapeMarkdownText prevents model- and runner-supplied text from becoming
+// links, images, raw HTML, or other markup in a security-gate comment.
+func escapeMarkdownText(s string) string {
+	return strings.NewReplacer(
+		`\`, `\\`,
+		"`", "\\`",
+		"*", `\*`,
+		"_", `\_`,
+		"[", `\[`,
+		"]", `\]`,
+		"<", `\<`,
+		">", `\>`,
+		"!", `\!`,
+		"|", `\|`,
+	).Replace(s)
 }
 
 func writePRDiff(b *strings.Builder, diff string) {
