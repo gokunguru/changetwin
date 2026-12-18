@@ -12,6 +12,7 @@ import (
 
 	"github.com/gokunguru/changetwin/internal/benchmark"
 	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/lint"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
 	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/pipeline"
@@ -136,7 +137,7 @@ func runCase(args []string) {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
-	standing, err := loadStanding(*policyPath)
+	standing, origins, err := loadStanding(*policyPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
@@ -150,6 +151,7 @@ func runCase(args []string) {
 			BatchBaseline:      true,
 			MaxFixAttempts:     *maxFix,
 			Standing:           standing,
+			Origins:            origins,
 		},
 	)
 
@@ -238,7 +240,7 @@ func runBenchmark(args []string) {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
-	standing, err := loadStanding(*policyPath)
+	standing, origins, err := loadStanding(*policyPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
@@ -257,6 +259,7 @@ func runBenchmark(args []string) {
 			BatchBaseline:      true,
 			MaxFixAttempts:     *maxFix,
 			Standing:           standing,
+			Origins:            origins,
 		},
 	)
 	var prefetchFn func(pipeline.Request)
@@ -318,15 +321,15 @@ func buildPlanner(planPath, ensemble string) (pipeline.PlannerClient, error) {
 	return planner.NewEnsemble(members...), nil
 }
 
-func loadStanding(path string) ([]planner.PlannedCheck, error) {
+func loadStanding(path string) ([]planner.PlannedCheck, []lint.Origin, error) {
 	if strings.TrimSpace(path) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	topo, err := policy.Load(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return policy.Compile(topo), nil
+	return policy.Compile(topo), topo.Origins(), nil
 }
 
 func loadSingleCase(raw []byte, caseID string) (corpus.Case, error) {

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,5 +101,20 @@ func TestCompileDefaultNeverTransitsToOtherExternals(t *testing.T) {
 	}
 	if !ids["policy-customer-c-up1-203-0-113-0-24"] || !ids["policy-customer-c-up2-203-0-113-0-24"] {
 		t.Fatalf("per-neighbor customer ids expected: %v", ids)
+	}
+}
+
+func TestOriginsFromCorpusPolicy(t *testing.T) {
+	topo, err := Load("../../benchmarks/corpus_policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, o := range topo.Origins() {
+		got[o.Prefix.String()] = fmt.Sprintf("%d/%s", o.ASN, o.Node)
+	}
+	want := map[string]string{"192.0.2.0/24": "65000/", "10.100.0.0/24": "65100/ce1", "203.0.113.0/24": "65200/up1", "198.51.100.0/24": "65300/peer1"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("origins = %v, want %v", got, want)
 	}
 }

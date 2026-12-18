@@ -2,9 +2,9 @@
   "asn": 65000,
   "aggregates": ["192.0.2.0/24"],
   "neighbors": [
-    {"name": "ce1",   "role": "customer", "router": "pe1", "address": "10.0.1.2", "prefixes": ["10.100.0.0/24"],   "host": "10.100.0.1"},
-    {"name": "up1",   "role": "upstream", "router": "pe1", "address": "10.0.2.2", "prefixes": ["203.0.113.0/24"],  "host": "203.0.113.1", "default": true},
-    {"name": "peer1", "role": "peer",     "router": "pe2", "address": "10.0.4.2", "prefixes": ["198.51.100.0/24"], "host": "198.51.100.1"},
+    {"name": "ce1",   "role": "customer", "asn": 65100, "router": "pe1", "address": "10.0.1.2", "prefixes": ["10.100.0.0/24"],   "host": "10.100.0.1"},
+    {"name": "up1",   "role": "upstream", "asn": 65200, "router": "pe1", "address": "10.0.2.2", "prefixes": ["203.0.113.0/24"],  "host": "203.0.113.1", "default": true},
+    {"name": "peer1", "role": "peer",     "asn": 65300, "router": "pe2", "address": "10.0.4.2", "prefixes": ["198.51.100.0/24"], "host": "198.51.100.1"},
     {"name": "pe2",   "role": "ibgp",     "router": "pe1", "address": "10.0.3.2"}
   ],
   "infrastructure": ["10.0.1.0/30", "10.0.2.0/30", "10.0.3.0/30", "10.0.4.0/30", "10.255.0.1/32", "10.255.0.2/32"],

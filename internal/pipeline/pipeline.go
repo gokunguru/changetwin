@@ -14,6 +14,7 @@ import (
 
 	"github.com/gokunguru/changetwin/internal/corpus"
 	"github.com/gokunguru/changetwin/internal/filter"
+	"github.com/gokunguru/changetwin/internal/lint"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
 	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/planner"
@@ -59,6 +60,9 @@ type Config struct {
 	// (internal/policy). They are added to every plan, go through the same baseline
 	// filter, and cannot be dropped by the model.
 	Standing []planner.PlannedCheck
+	// Origins feeds the deterministic check lint (internal/lint): who originates
+	// which prefix. Optional; the lint's change-diff rules work without it.
+	Origins []lint.Origin
 }
 
 // Request supplies inputs and workspace directories for one change validation run.
@@ -216,6 +220,9 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		return out, fmt.Errorf("plan checks: %w", err)
 	}
 	plan.Items, out.StandingMerged = mergeStanding(o.cfg.Standing, plan.Items)
+	var linted []planner.RejectedItem
+	plan.Items, linted = lint.Checks(plan.Items, o.cfg.Origins, req.Case.Edits)
+	plan.Rejected = append(plan.Rejected, linted...)
 
 	out.Intent = plan.Intent
 	schemaRejected := make([]BaselineAudit, 0, len(plan.Rejected))
@@ -223,7 +230,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		schemaRejected = append(schemaRejected, BaselineAudit{
 			Check:    r.Item,
 			Verdict:  schema.VerdictNotTested,
-			Decision: filter.Decision{CheckID: r.Item.ID, Keep: false, Reason: "planner schema validation rejected item: " + r.Reason},
+			Decision: filter.Decision{CheckID: r.Item.ID, Keep: false, Reason: "rejected before any lab run: " + r.Reason},
 		})
 	}
 
@@ -325,6 +332,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		if fix.Usage != nil {
 			out.NexusCalls = append(out.NexusCalls, *fix.Usage)
 		}
+		out.NexusCalls = append(out.NexusCalls, fix.ExtraUsage...)
 		if err != nil {
 			if nexus.IsRateLimit(err) {
 				return out, fmt.Errorf("fix attempt %d rate limited: %w", attempt, err)

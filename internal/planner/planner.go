@@ -5,6 +5,7 @@ package planner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -73,6 +74,8 @@ type ConfigFix struct {
 	Summary string             `json:"summary"`
 	Edits   []corpus.Edit      `json:"edits"`
 	Usage   *schema.NexusUsage `json:"usage,omitempty"`
+	// ExtraUsage records a retry call spent after an empty or invalid fix answer.
+	ExtraUsage []schema.NexusUsage `json:"extra_usage,omitempty"`
 }
 
 // Planner synthesizes validation plans and bounded config patches via a Completer.
@@ -330,10 +333,43 @@ func (p *Planner) ProposeConfigFixWithUsage(ctx context.Context, ticket, topolog
 		}
 	}
 
-	raw, usage, err := p.complete(ctx, fixSystemPrompt, b.String())
+	userPrompt := b.String()
+	raw, usage, err := p.complete(ctx, fixSystemPrompt, userPrompt)
 	if err != nil {
-		return ConfigFix{}, fmt.Errorf("config fix completion: %w", err)
+		return ConfigFix{Usage: usage}, fmt.Errorf("config fix completion: %w", err)
 	}
+	fix, err := parseFixOutput(raw)
+	if err == nil {
+		fix.Usage = usage
+		return fix, nil
+	}
+	if errors.Is(err, errZeroEdits) {
+		// A deliberate "no config fix" answer is not retried.
+		return ConfigFix{Summary: fix.Summary, Usage: usage}, err
+	}
+
+	// One retry for an empty, truncated or unparseable answer, with the same inputs.
+	retryPrompt := userPrompt + "\n\nYOUR PREVIOUS ANSWER WAS EMPTY, TRUNCATED OR NOT VALID JSON (" + truncateReason(err) + "). Return ONLY the complete JSON object, keep it compact, no prose."
+	raw2, usage2, err2 := p.complete(ctx, fixSystemPrompt, retryPrompt)
+	var extra []schema.NexusUsage
+	if usage2 != nil {
+		extra = append(extra, *usage2)
+	}
+	if err2 != nil {
+		return ConfigFix{Usage: usage, ExtraUsage: extra}, fmt.Errorf("config fix retry after %v: %w", err, err2)
+	}
+	fix, err2 = parseFixOutput(raw2)
+	fix.Usage, fix.ExtraUsage = usage, extra
+	if err2 != nil {
+		return ConfigFix{Summary: fix.Summary, Usage: usage, ExtraUsage: extra}, fmt.Errorf("fix output invalid twice: %v; retry: %w", err, err2)
+	}
+	return fix, nil
+}
+
+var errZeroEdits = errors.New("fix proposal contained zero edits")
+
+// parseFixOutput validates a raw config-fix answer.
+func parseFixOutput(raw string) (ConfigFix, error) {
 	jsonBlob, err := extractJSONObject(raw)
 	if err != nil {
 		return ConfigFix{}, fmt.Errorf("parse fix output: %w", err)
@@ -343,14 +379,14 @@ func (p *Planner) ProposeConfigFixWithUsage(ctx context.Context, ticket, topolog
 		return ConfigFix{}, fmt.Errorf("decode fix json: %w", err)
 	}
 	if len(resp.Edits) == 0 {
-		return ConfigFix{Summary: resp.Summary, Usage: usage}, fmt.Errorf("fix proposal contained zero edits")
+		return ConfigFix{Summary: resp.Summary}, errZeroEdits
 	}
 	for i, e := range resp.Edits {
 		if strings.TrimSpace(e.Node) == "" || (e.Replace == "" && e.Append == "") {
 			return ConfigFix{}, fmt.Errorf("edit[%d]: invalid edit payload", i)
 		}
 	}
-	return ConfigFix{Summary: resp.Summary, Edits: resp.Edits, Usage: usage}, nil
+	return ConfigFix{Summary: resp.Summary, Edits: resp.Edits}, nil
 }
 
 // normalizeInjectForm resolves an inject_routes block that mixes Netdryrun's two

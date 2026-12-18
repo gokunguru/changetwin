@@ -12,9 +12,11 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 
+	"github.com/gokunguru/changetwin/internal/lint"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
 )
@@ -31,13 +33,14 @@ const (
 
 // Neighbor is one BGP session from one of our routers.
 type Neighbor struct {
-	Name     string   `json:"name"`     // neighbor router name in the lab (e.g. up1)
-	Role     Role     `json:"role"`     // customer, upstream, peer or ibgp
-	Router   string   `json:"router"`   // our router holding the session
-	Address  string   `json:"address"`  // neighbor address as configured on Router
-	Prefixes []string `json:"prefixes"` // prefixes the neighbor originates
-	Host     string   `json:"host"`     // an address inside Prefixes that answers ping
-	Default  bool     `json:"default"`  // the neighbor sends us a default route
+	Name     string   `json:"name"`          // neighbor router name in the lab (e.g. up1)
+	Role     Role     `json:"role"`          // customer, upstream, peer or ibgp
+	Router   string   `json:"router"`        // our router holding the session
+	Address  string   `json:"address"`       // neighbor address as configured on Router
+	Prefixes []string `json:"prefixes"`      // prefixes the neighbor originates
+	Host     string   `json:"host"`          // an address inside Prefixes that answers ping
+	Default  bool     `json:"default"`       // the neighbor sends us a default route
+	ASN      int      `json:"asn,omitempty"` // neighbor AS (origin AS of Prefixes); optional
 }
 
 // Topology is the standing description of our edge network.
@@ -82,6 +85,29 @@ func (t Topology) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Origins lists who originates which prefix, for the deterministic check lint:
+// our aggregates come from our own AS, and each external neighbor originates its
+// Prefixes from its own node (and AS, when the policy file gives it).
+func (t Topology) Origins() []lint.Origin {
+	var out []lint.Origin
+	for _, a := range t.Aggregates {
+		if p, err := netip.ParsePrefix(a); err == nil {
+			out = append(out, lint.Origin{Prefix: p.Masked(), ASN: t.ASN})
+		}
+	}
+	for _, n := range t.Neighbors {
+		if n.Role == RoleInternal {
+			continue
+		}
+		for _, raw := range n.Prefixes {
+			if p, err := netip.ParsePrefix(raw); err == nil {
+				out = append(out, lint.Origin{Prefix: p.Masked(), ASN: n.ASN, Node: n.Name})
+			}
+		}
+	}
+	return out
 }
 
 // Compile turns the topology into standing protection checks:

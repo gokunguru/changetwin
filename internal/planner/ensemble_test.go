@@ -163,3 +163,22 @@ func TestEnsembleKeepsLongestHoldAndUniqueScenarioNames(t *testing.T) {
 		t.Fatalf("scenario names must stay unique: %q", plan.Items[1].Scenario.Name)
 	}
 }
+
+func TestConfigFixRetriesOnceAfterEmptyOutput(t *testing.T) {
+	sc := &seqCompleter{replies: []string{"", `{"summary":"s","edits":[{"node":"pe1","replace":"a","with":"b"}]}`}}
+	fix, err := New(sc).ProposeConfigFixWithUsage(context.Background(), "t", "", "", nil, nil)
+	if err != nil || len(fix.Edits) != 1 || sc.calls != 2 {
+		t.Fatalf("fix=%+v err=%v calls=%d", fix, err, sc.calls)
+	}
+	if !strings.Contains(sc.users[1], "YOUR PREVIOUS ANSWER WAS EMPTY") {
+		t.Fatalf("retry prompt missing notice: %q", sc.users[1])
+	}
+}
+
+func TestConfigFixDoesNotRetryDeliberateZeroEdits(t *testing.T) {
+	sc := &seqCompleter{replies: []string{`{"summary":"no config fix can satisfy this","edits":[]}`}}
+	fix, err := New(sc).ProposeConfigFixWithUsage(context.Background(), "t", "", "", nil, nil)
+	if err == nil || sc.calls != 1 || fix.Summary == "" {
+		t.Fatalf("fix=%+v err=%v calls=%d", fix, err, sc.calls)
+	}
+}
