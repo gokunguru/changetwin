@@ -188,6 +188,22 @@ The `--raw` run scores one more than test-the-tests (27 vs 26) because its sampl
 
 **Follow-up: deterministic check lint.** Both false blocks are checks that can never pass, whatever the change: the baseline filter keeps them because a desired effect must fail on the baseline. `internal/lint` now rejects these two shapes before any lab run, with zero LLM: a `bgp_route` `as_path` that does not end with the prefix's origin AS, and a `protocol: bgp` route check on the router that originates the prefix. Replayed offline on every check kept in this run, the lint rejects exactly three checks: the two above and one redundant check of v1 25 (`192.0.3.0/24` "via bgp" on pe1), which remains caught by two standing-policy failures. The lint was written after seeing these results, so this run's scores are reported as measured, without it.
 
+## Nexus Ensemble Run (Dec 18 2026)
+
+Source: [`benchmarks/results/ensemble/`](../benchmarks/results/ensemble/), with `ENSEMBLE=auto,glm-latest,kimi-latest PREFETCH=2 SKIP_RAW=1` and the same standing policy (28 checks) as the policy run. Each case was planned by three Nexus models in parallel on identical inputs (resolved: `deepseek-v4p1-flash-1214-ultrafast`, `glm-5p3`, `kimi-k3`), and the plans were merged by assertion signature. Config fixes come from the primary member (`auto`). One pass, no errors, no resumes.
+
+| Corpus | Single model (`auto`, policy run) | Ensemble of 3 | Ensemble tokens | Ensemble calls |
+| --- | ---: | ---: | ---: | ---: |
+| v1 test-the-tests (30) | 26/30 (17/19 caught, 2 safe blocked) | 25/30 (17/19 caught, 3 safe blocked) | 1,015,984 (2.1×) | 123 |
+| v2 test-the-tests (18) | 18/18 | 18/18 | 640,125 (1.9×) | 73 |
+
+**Verdict: on this corpus the ensemble does not pay for itself.** It catches exactly the same harmful changes and costs about twice the tokens. More models also means more chances that one of them writes a check that can never pass, and in this design any such check that survives the baseline filter blocks the change:
+- **v1 03 and 22 (false blocks):** an `as_path` written without the origin AS, and a "via bgp" route check on the router that originates the prefix. These are exactly the two shapes the deterministic lint now rejects.
+- **v1 29 (false block):** a desired effect expecting graceful restart to retain routes when the pe1–ce1 link goes down. A link failure is not a graceful restart, so the check could never pass.
+- **v1 18 (missed):** `redistribute connected` leaked the link /30s and the loopback to the customer ce1 only (pe1's export filters stop them toward up1 and peer1), and the policy then checked infrastructure leaks only at the upstream and the peer. The policy's own rule is that infrastructure never leaves the AS, so it now checks customers too (34 standing checks). This is a fix made after seeing the result, and the run is reported as measured.
+
+The ensemble also repaired fewer caught changes within the two config-only attempts (9 of 17 on v1 and 5 of 11 on v2, against 11 and 9 for the single model); we did not investigate this further. The parallel ensemble stays available (`--ensemble`) for planners that are individually weaker, but the default is a single `auto` planner plus the deterministic floor.
+
 ## Known Corpus Constraints and Failure Taxonomy
 
 - **v1 case 12 is a no-op on FRR 10.4.1.** The Netdryrun maintainers verified that dropping `send-community` on the iBGP session changes nothing observable on this lab. Every ChangeTwin pass predicts `safe`, which is the physically correct answer, but the pre-registered `unsafe` label makes it a miss in every table.
