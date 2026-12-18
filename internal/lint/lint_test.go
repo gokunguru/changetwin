@@ -117,6 +117,32 @@ func TestLintNeverRejectsChecksThatCanPass(t *testing.T) {
 	}
 }
 
+func TestBareNetworkDoesNotProveNonBGPRIBRoute(t *testing.T) {
+	cfg := frrconf.Parse(`router bgp 65000
+ neighbor 10.0.0.2 remote-as 65200
+ address-family ipv4 unicast
+  network 198.18.0.0/24
+`)
+	items := []planner.PlannedCheck{item("learned", schema.CheckSpec{
+		Type: "route", Node: "r1", Prefix: "198.18.0.0/24", Protocol: "bgp",
+	})}
+	kept, rejected := ChecksWithConfigs(items, nil, nil, NodeConfigs{Candidate: map[string]frrconf.Config{"r1": cfg}})
+	if len(rejected) != 0 || len(kept) != 1 {
+		t.Fatalf("bare network does not prove a static/connected RIB route: kept=%v rejected=%+v", kept, rejected)
+	}
+
+	// The edit-only path must apply the same rule, while the v1-06 shape with
+	// a customer static blackhole plus network remains rejected.
+	edits := []corpus.Edit{{Node: "r1", Append: "router bgp 65000\n address-family ipv4 unicast\n  network 198.18.0.0/24\n"}}
+	if _, rejected := Checks(items, nil, edits); len(rejected) != 0 {
+		t.Fatalf("bare network edit must not be rejected: %+v", rejected)
+	}
+	edits[0].Append = "ip route 198.18.0.0/24 blackhole\n" + edits[0].Append
+	if _, rejected := Checks(items, nil, edits); len(rejected) != 1 {
+		t.Fatalf("static blackhole plus network must still be rejected: %+v", rejected)
+	}
+}
+
 func TestAggregateOnlyOriginatorCanHaveBGPRIBRoute(t *testing.T) {
 	cfg := frrconf.Parse(`hostname r1
 router bgp 65000

@@ -9,6 +9,7 @@ import (
 	"github.com/gokunguru/changetwin/internal/netdryrun"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
+	"github.com/gokunguru/changetwin/internal/scope"
 )
 
 func TestFormatPRComment(t *testing.T) {
@@ -103,6 +104,30 @@ func TestFormatPRCommentEscapesMarkdownInjection(t *testing.T) {
 func TestEscapeCellEscapesBackslashBeforePipe(t *testing.T) {
 	if got, want := escapeCell(`bad\|id`), `bad\\\|id`; got != want {
 		t.Fatalf("escapeCell: got %q, want %q", got, want)
+	}
+}
+
+func TestFormatPRCommentIncludesEscapedScopeFindings(t *testing.T) {
+	res := Result{
+		Outcome: OutcomeEscalateScopeAmbiguity,
+		ScopeFindings: []scope.Finding{{
+			Node: "r1|east", Prefix: "198.18.0.0/24",
+			Reason: "unverified <match>\n![leak](https://example.invalid/x)",
+		}},
+	}
+	got := FormatPRComment(res)
+	for _, want := range []string{
+		"**Deterministic scope gate findings:**",
+		"| Node | Prefix | Reason |",
+		`r1\|east`, `198.18.0.0/24`,
+		`unverified \<match\> \!\[leak\](https://example.invalid/x)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("PR comment missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "r1|east") || strings.Contains(got, "<match>") || strings.Contains(got, "![leak]") {
+		t.Fatalf("scope finding was not escaped:\n%s", got)
 	}
 }
 

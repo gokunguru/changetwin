@@ -99,7 +99,7 @@ func selfOriginated(origins []Origin, edits []corpus.Edit, cfgs NodeConfigs) (ma
 	}
 	for _, e := range edits {
 		// A network statement the change removes no longer marks an originator.
-		added := bgpNetworks(e.With + "\n" + e.Append)
+		added := nonBGPEditNetworks(e.With + "\n" + e.Append)
 		for p := range bgpNetworks(e.Replace) {
 			if !added[p] {
 				delete(out, nodePrefix{e.Node, p})
@@ -132,6 +132,29 @@ func selfOriginated(origins []Origin, edits []corpus.Edit, cfgs NodeConfigs) (ma
 		}
 	}
 	return out, baselineOnly
+}
+
+// nonBGPEditNetworks intersects added BGP network statements with local static
+// or connected routes in the same edit. A bare network statement does not prove
+// that the RIB route is non-BGP.
+func nonBGPEditNetworks(text string) map[netip.Prefix]bool {
+	networks := bgpNetworks(text)
+	cfg := frrconf.Parse(text)
+	local := map[netip.Prefix]bool{}
+	for _, p := range cfg.StaticRoutes {
+		local[p.Masked()] = true
+	}
+	for _, ifc := range cfg.Interfaces {
+		for _, p := range ifc.Addresses {
+			local[p.Masked()] = true
+		}
+	}
+	for p := range networks {
+		if !local[p] {
+			delete(networks, p)
+		}
+	}
+	return networks
 }
 
 // bgpNetworks returns the prefixes of plain "network P" lines that belong to BGP:

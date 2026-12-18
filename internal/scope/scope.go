@@ -80,6 +80,7 @@ func inScope(node string, p netip.Prefix, ticketPrefixes []netip.Prefix, baselin
 		asn = baseline[node].ASN
 	}
 	var owned []string
+	var ownedPrefixes []netip.Prefix
 	for _, mate := range sortedNodes(baseline) {
 		if mate != node && (asn == 0 || baseline[mate].ASN == 0 || baseline[mate].ASN != asn) {
 			continue
@@ -89,7 +90,11 @@ func inScope(node string, p netip.Prefix, ticketPrefixes []netip.Prefix, baselin
 				return "", true
 			}
 			owned = append(owned, q.String())
+			ownedPrefixes = append(ownedPrefixes, q)
 		}
+	}
+	if containsAggregate(candidate[node], p) && coveredByUnion(p, ownedPrefixes) {
+		return "", true
 	}
 	sort.Strings(owned)
 	ownedNote := "none"
@@ -157,6 +162,11 @@ func sessionLeak(candidate map[string]frrconf.Config, s string, nb frrconf.Neigh
 				return "", false
 			}
 		}
+		if outDL, found := candidate[s].SessionDistributeListForPrefix(nb.Key, p, false); found && outDL != "" {
+			if matched, permitted := candidate[s].AccessListMatch(outDL, p); !matched || !permitted {
+				return "", false
+			}
+		}
 	}
 	remoteNode := ""
 	for _, m := range sortedNodes(candidate) {
@@ -178,6 +188,11 @@ func sessionLeak(candidate map[string]frrconf.Config, s string, nb frrconf.Neigh
 	rm, pl, found := candidate[remoteNode].SessionInboundFilterForPrefix(local.Addr().String(), p)
 	if !found {
 		return "", false // session absent on the remote side
+	}
+	if dl, dlFound := candidate[remoteNode].SessionDistributeListForPrefix(local.Addr().String(), p, true); dlFound && dl != "" {
+		// A deny/no-match contains the route; an explicit permit authorizes it,
+		// exactly as for the remote prefix-list case.
+		return "", false
 	}
 	if pl != "" {
 		// Either the remote prefix-list explicitly permits p (authorized) or
@@ -203,6 +218,64 @@ func sessionLeak(candidate map[string]frrconf.Config, s string, nb frrconf.Neigh
 // contains it).
 func covers(q, p netip.Prefix) bool {
 	return q.Bits() <= p.Bits() && q.Masked().Contains(p.Addr())
+}
+
+func containsAggregate(cfg frrconf.Config, p netip.Prefix) bool {
+	for _, aggregate := range cfg.Aggregates {
+		if aggregate == p {
+			return true
+		}
+	}
+	return false
+}
+
+// coveredByUnion reports whether existing prefixes cover every address in p.
+// It is used only for new aggregate-address statements, never to authorize a
+// new network statement or an aggregate with unoriginated holes.
+func coveredByUnion(p netip.Prefix, existing []netip.Prefix) bool {
+	p = p.Masked()
+	end := lastAddress(p)
+	components := make([]netip.Prefix, 0, len(existing))
+	for _, q := range existing {
+		if q.Addr().Is6() == p.Addr().Is6() && covers(p, q) {
+			components = append(components, q.Masked())
+		}
+	}
+	sort.Slice(components, func(i, j int) bool { return components[i].Addr().Compare(components[j].Addr()) < 0 })
+	cursor := p.Addr()
+	for _, q := range components {
+		if q.Addr().Compare(cursor) > 0 {
+			return false // a gap before the next component
+		}
+		qEnd := lastAddress(q)
+		if qEnd.Compare(cursor) < 0 {
+			continue
+		}
+		if qEnd.Compare(end) >= 0 {
+			return true
+		}
+		cursor = qEnd.Next()
+		if !cursor.IsValid() {
+			return false
+		}
+	}
+	return false
+}
+
+func lastAddress(p netip.Prefix) netip.Addr {
+	p = p.Masked()
+	if p.Addr().Is4() {
+		out := p.Addr().As4()
+		for bit := p.Bits(); bit < 32; bit++ {
+			out[bit/8] |= 1 << (7 - bit%8)
+		}
+		return netip.AddrFrom4(out)
+	}
+	out := p.Addr().As16()
+	for bit := p.Bits(); bit < 128; bit++ {
+		out[bit/8] |= 1 << (7 - bit%8)
+	}
+	return netip.AddrFrom16(out)
 }
 
 func prefixesInText(text string) []netip.Prefix {

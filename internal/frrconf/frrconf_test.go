@@ -340,6 +340,64 @@ route-map DEFAULT-SEQ permit
 	}
 }
 
+func TestRouteMapNegationRemovesMatchAndClause(t *testing.T) {
+	baseline := `ip route 198.18.0.0/24 blackhole
+ip prefix-list NEVER seq 10 permit 203.0.113.0/24
+route-map GATE permit 10
+ match ip address prefix-list NEVER
+router bgp 65000
+ address-family ipv4 unicast
+  network 198.18.0.0/24 route-map GATE
+`
+	candidate := baseline + `route-map GATE permit 10
+ no match ip address prefix-list NEVER
+`
+	if got := Parse(candidate).OriginatedPrefixes(); len(got) != 1 || got[0] != netip.MustParsePrefix("198.18.0.0/24") {
+		t.Fatalf("no match must leave a permit-all clause, originated = %v", got)
+	}
+	removed := candidate + "no route-map GATE permit 10\n"
+	if got := Parse(removed).OriginatedPrefixes(); len(got) != 0 {
+		t.Fatalf("no route-map must remove the clause and its origination, got %v", got)
+	}
+}
+
+func TestRouteMapUnknownMatchOnlyDecidesAfterPrefixListMatch(t *testing.T) {
+	c := Parse(`ip prefix-list BLOCKED seq 10 permit 203.0.113.0/24
+ip prefix-list ASSIGNED seq 10 permit 192.0.2.0/23
+route-map IN deny 10
+ match ip address prefix-list BLOCKED
+ match community BAD
+route-map IN permit 20
+ match ip address prefix-list ASSIGNED
+`)
+	if got := c.RouteMapActionFor("IN", netip.MustParsePrefix("198.18.0.0/24")); got != RouteMapNoMatch {
+		t.Fatalf("non-matching prefix-list must rule out clause despite unknown match: got %v", got)
+	}
+	if got := c.RouteMapActionFor("IN", netip.MustParsePrefix("203.0.113.0/24")); got != RouteMapUnverifiable {
+		t.Fatalf("unknown match remains decisive after prefix-list match: got %v", got)
+	}
+}
+
+func TestDistributeListMatch(t *testing.T) {
+	c := Parse(`access-list IN seq 5 deny 198.18.0.0 0.0.0.255
+access-list IN seq 10 permit any
+router bgp 65200
+ neighbor 10.0.0.1 remote-as 65000
+ address-family ipv4 unicast
+  neighbor 10.0.0.1 distribute-list IN in
+`)
+	name, found := c.SessionDistributeListForPrefix("10.0.0.1", netip.MustParsePrefix("198.18.0.0/24"), true)
+	if !found || name != "IN" {
+		t.Fatalf("distribute-list = %q, %v", name, found)
+	}
+	if matched, permitted := c.AccessListMatch(name, netip.MustParsePrefix("198.18.0.0/24")); !matched || permitted {
+		t.Fatalf("denied ACL prefix = (%v, %v)", matched, permitted)
+	}
+	if matched, permitted := c.AccessListMatch(name, netip.MustParsePrefix("198.19.0.0/24")); !matched || !permitted {
+		t.Fatalf("permit-any ACL prefix = (%v, %v)", matched, permitted)
+	}
+}
+
 func prefixStrings(ps []netip.Prefix) []string {
 	out := make([]string, len(ps))
 	for i, p := range ps {

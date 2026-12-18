@@ -6,6 +6,7 @@ import (
 
 	"github.com/gokunguru/changetwin/internal/corpus"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
+	"github.com/gokunguru/changetwin/internal/scope"
 )
 
 // FormatPRComment renders a compact GitHub/GitLab pull-request comment: verdict
@@ -79,6 +80,7 @@ func FormatPRComment(res Result) string {
 	if res.EscalationNote != "" {
 		fmt.Fprintf(&b, "\n> **Escalation:** %s\n", oneLine(res.EscalationNote))
 	}
+	writePRScopeFindings(&b, res.ScopeFindings)
 
 	if len(res.FixAttempts) > 0 {
 		b.WriteString("\n**Bounded config remediation** (validated checks unchanged):\n")
@@ -105,6 +107,17 @@ func prBadge(o Outcome) string {
 		return "⚠️"
 	default:
 		return "❌"
+	}
+}
+
+func writePRScopeFindings(b *strings.Builder, findings []scope.Finding) {
+	if len(findings) == 0 {
+		return
+	}
+	b.WriteString("\n**Deterministic scope gate findings:**\n\n")
+	b.WriteString("| Node | Prefix | Reason |\n| --- | --- | --- |\n")
+	for _, f := range findings {
+		fmt.Fprintf(b, "| %s | %s | %s |\n", escapeCell(f.Node), escapeCell(f.Prefix), escapeCell(f.Reason))
 	}
 }
 

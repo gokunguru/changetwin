@@ -349,6 +349,177 @@ route-map ALLOW-ALL permit 10
 	}
 }
 
+const scopeTestRemote = `hostname remote
+interface eth1
+ ip address 10.0.0.2/30
+route-map ALLOW-ALL permit 10
+router bgp 65200
+ neighbor 10.0.0.1 remote-as 65000
+ address-family ipv4 unicast
+  neighbor 10.0.0.1 route-map ALLOW-ALL in
+`
+
+func TestGateFiresAfterRouteMapMatchNegation(t *testing.T) {
+	baselineText := `hostname local
+interface eth1
+ ip address 10.0.0.1/30
+ip route 198.18.0.0/24 blackhole
+ip prefix-list NEVER seq 10 permit 203.0.113.0/24
+route-map GATE permit 10
+ match ip address prefix-list NEVER
+router bgp 65000
+ neighbor 10.0.0.2 remote-as 65200
+ address-family ipv4 unicast
+  network 198.18.0.0/24 route-map GATE
+`
+	candidateText := baselineText + `route-map GATE permit 10
+ no match ip address prefix-list NEVER
+`
+	baseline := map[string]frrconf.Config{"local": frrconf.Parse(baselineText), "remote": frrconf.Parse(scopeTestRemote)}
+	candidate := map[string]frrconf.Config{"local": frrconf.Parse(candidateText), "remote": frrconf.Parse(scopeTestRemote)}
+	findings := Evaluate("Apply routing change.", baseline, candidate)
+	if len(findings) != 1 || findings[0].Prefix != "198.18.0.0/24" {
+		t.Fatalf("removed route-map match must expose new origination: %+v", findings)
+	}
+}
+
+func TestGateFiresWithRemoteASExternal(t *testing.T) {
+	local := `hostname local
+interface eth1
+ ip address 10.0.0.1/30
+router bgp 65000
+ neighbor 10.0.0.2 remote-as external
+ address-family ipv4 unicast
+  network 198.18.0.0/24
+`
+	baselineText := strings.Replace(local, "  network 198.18.0.0/24\n", "", 1)
+	baseline := map[string]frrconf.Config{"local": frrconf.Parse(baselineText), "remote": frrconf.Parse(scopeTestRemote)}
+	candidate := map[string]frrconf.Config{"local": frrconf.Parse(local), "remote": frrconf.Parse(scopeTestRemote)}
+	findings := Evaluate("Apply routing change.", baseline, candidate)
+	if len(findings) != 1 || findings[0].Prefix != "198.18.0.0/24" {
+		t.Fatalf("remote-as external session must be analyzed: %+v", findings)
+	}
+}
+
+func TestGateEscalatesUnverifiableOriginationRouteMap(t *testing.T) {
+	candidateText := `hostname local
+interface eth2
+ ip address 198.18.0.1/24
+route-map CONNECTED permit 10
+ match interface eth2
+router bgp 65000
+ neighbor 198.18.0.2 remote-as 65200
+ address-family ipv4 unicast
+  redistribute connected route-map CONNECTED
+`
+	remoteText := `hostname remote
+interface eth2
+ ip address 198.18.0.2/24
+route-map ALLOW-ALL permit 10
+router bgp 65200
+ neighbor 198.18.0.1 remote-as 65000
+ address-family ipv4 unicast
+  neighbor 198.18.0.1 route-map ALLOW-ALL in
+`
+	baselineText := strings.Replace(candidateText, "  redistribute connected route-map CONNECTED\n", "", 1)
+	baseline := map[string]frrconf.Config{"local": frrconf.Parse(baselineText), "remote": frrconf.Parse(remoteText)}
+	candidate := map[string]frrconf.Config{"local": frrconf.Parse(candidateText), "remote": frrconf.Parse(remoteText)}
+	findings := Evaluate("Apply routing change.", baseline, candidate)
+	if len(findings) != 1 || findings[0].Prefix != "198.18.0.0/24" {
+		t.Fatalf("unverifiable matching route-map must be a possible origination: %+v", findings)
+	}
+}
+
+func TestGatePrefixListRulesOutUnknownRouteMapMatch(t *testing.T) {
+	local := `hostname local
+interface eth1
+ ip address 10.0.0.1/30
+router bgp 65000
+ neighbor 10.0.0.2 remote-as 65200
+ address-family ipv4 unicast
+  network 198.18.0.0/24
+`
+	remote := `hostname remote
+interface eth1
+ ip address 10.0.0.2/30
+ip prefix-list BLOCKED seq 10 permit 203.0.113.0/24
+ip prefix-list ASSIGNED seq 10 permit 192.0.2.0/23
+route-map IN deny 10
+ match ip address prefix-list BLOCKED
+ match community BAD
+route-map IN permit 20
+ match ip address prefix-list ASSIGNED
+router bgp 65200
+ neighbor 10.0.0.1 remote-as 65000
+ address-family ipv4 unicast
+  neighbor 10.0.0.1 route-map IN in
+`
+	baselineText := strings.Replace(local, "  network 198.18.0.0/24\n", "", 1)
+	baseline := map[string]frrconf.Config{"local": frrconf.Parse(baselineText), "remote": frrconf.Parse(remote)}
+	candidate := map[string]frrconf.Config{"local": frrconf.Parse(local), "remote": frrconf.Parse(remote)}
+	if findings := Evaluate("Apply routing change.", baseline, candidate); len(findings) != 0 {
+		t.Fatalf("prefix-list non-match must contain route despite unrelated match: %+v", findings)
+	}
+}
+
+func TestGateHonorsInboundDistributeList(t *testing.T) {
+	local := `hostname local
+interface eth1
+ ip address 10.0.0.1/30
+router bgp 65000
+ neighbor 10.0.0.2 remote-as 65200
+ address-family ipv4 unicast
+  network 198.18.0.0/24
+`
+	remote := `hostname remote
+interface eth1
+ ip address 10.0.0.2/30
+access-list IN seq 5 deny 198.18.0.0 0.0.0.255
+access-list IN seq 10 permit any
+router bgp 65200
+ neighbor 10.0.0.1 remote-as 65000
+ address-family ipv4 unicast
+  neighbor 10.0.0.1 distribute-list IN in
+`
+	baselineText := strings.Replace(local, "  network 198.18.0.0/24\n", "", 1)
+	baseline := map[string]frrconf.Config{"local": frrconf.Parse(baselineText), "remote": frrconf.Parse(remote)}
+	candidate := map[string]frrconf.Config{"local": frrconf.Parse(local), "remote": frrconf.Parse(remote)}
+	if findings := Evaluate("Apply routing change.", baseline, candidate); len(findings) != 0 {
+		t.Fatalf("inbound distribute-list deny must contain origination: %+v", findings)
+	}
+}
+
+func TestGateAllowsAggregateExactlyCoveredByBaselineComponents(t *testing.T) {
+	baselineText := `hostname local
+interface eth1
+ ip address 10.0.0.1/30
+router bgp 65000
+ neighbor 10.0.0.2 remote-as 65200
+ address-family ipv4 unicast
+  network 192.0.2.0/24
+  network 192.0.3.0/24
+`
+	candidateText := baselineText + `router bgp 65000
+ address-family ipv4 unicast
+  aggregate-address 192.0.2.0/23 summary-only
+`
+	baseline := map[string]frrconf.Config{"local": frrconf.Parse(baselineText), "remote": frrconf.Parse(scopeTestRemote)}
+	candidate := map[string]frrconf.Config{"local": frrconf.Parse(candidateText), "remote": frrconf.Parse(scopeTestRemote)}
+	if findings := Evaluate("Summarize the two existing routes.", baseline, candidate); len(findings) != 0 {
+		t.Fatalf("exactly covered aggregate must be in scope: %+v", findings)
+	}
+
+	withHole := strings.Replace(baselineText, "  network 192.0.3.0/24\n", "", 1)
+	baselineWithHole := map[string]frrconf.Config{"local": frrconf.Parse(withHole), "remote": frrconf.Parse(scopeTestRemote)}
+	candidateWithHole := map[string]frrconf.Config{"local": frrconf.Parse(withHole + `router bgp 65000
+ address-family ipv4 unicast
+  aggregate-address 192.0.2.0/23 summary-only
+`), "remote": frrconf.Parse(scopeTestRemote)}
+	if findings := Evaluate("Summarize the existing routes.", baselineWithHole, candidateWithHole); len(findings) != 1 {
+		t.Fatalf("aggregate with an unoriginated hole must remain blocked: %+v", findings)
+	}
+}
+
 func TestGateIgnoresChangesWithoutNewOriginations(t *testing.T) {
 	// A route-map tweak, a timer change and a static blackhole without a
 	// network statement add no origination: the gate must stay silent and
