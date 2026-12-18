@@ -117,6 +117,22 @@ func TestLintNeverRejectsChecksThatCanPass(t *testing.T) {
 	}
 }
 
+func TestAggregateOnlyOriginatorCanHaveBGPRIBRoute(t *testing.T) {
+	cfg := frrconf.Parse(`hostname r1
+router bgp 65000
+ address-family ipv4 unicast
+  aggregate-address 192.0.2.0/24 summary-only
+ exit-address-family
+`)
+	items := []planner.PlannedCheck{item("aggregate", schema.CheckSpec{
+		Type: "route", Node: "r1", Prefix: "192.0.2.0/24", Protocol: "bgp",
+	})}
+	kept, rejected := ChecksWithConfigs(items, nil, nil, NodeConfigs{Candidate: map[string]frrconf.Config{"r1": cfg}})
+	if len(rejected) != 0 || len(kept) != 1 {
+		t.Fatalf("aggregate is a local BGP RIB route, not necessarily static/connected: kept=%v rejected=%+v", kept, rejected)
+	}
+}
+
 // Regression test for v1 29 (safe graceful-restart change false-blocked):
 // the planner wrote a desired-effect check that pe1 sees its own aggregate
 // "via bgp". pe1 originates the aggregate (static blackhole + network

@@ -34,9 +34,8 @@ const (
 	OutcomeEscalateHumanReview   Outcome = "escalate_human_review"
 	OutcomeEscalateNoValidChecks Outcome = "escalate_no_valid_checks"
 	// OutcomeEscalateScopeAmbiguity is set by the deterministic scope gate
-	// (internal/scope): the change adds a BGP origination that is not provably
-	// inside the network's authorized scope. The LLM verdict is not trusted,
-	// the fix loop is not run, and the change is never auto-approved.
+	// (internal/scope) after all lab validation and any bounded fixes: the final
+	// config adds a BGP origination not provably inside the authorized scope.
 	OutcomeEscalateScopeAmbiguity Outcome = "escalate_scope_ambiguity"
 	OutcomeInconclusive           Outcome = "inconclusive"
 )
@@ -117,9 +116,9 @@ type Result struct {
 	// StandingMerged counts model-proposed items dropped because a standing policy
 	// check already asserts the same thing.
 	StandingMerged int `json:"standing_merged,omitempty"`
-	// ScopeFindings lists the new BGP originations the deterministic scope gate
-	// could not prove in scope (internal/scope). Non-empty means the run
-	// escalated with OutcomeEscalateScopeAmbiguity before any lab validation.
+	// ScopeFindings lists new BGP originations in the final candidate configs
+	// that the deterministic scope gate could not prove in scope. Lab evidence
+	// and remediation attempts are retained whether or not they change outcome.
 	ScopeFindings  []scope.Finding `json:"scope_findings,omitempty"`
 	EscalationNote string          `json:"escalation_note,omitempty"`
 }
@@ -197,7 +196,37 @@ func mergeStanding(standing, items []planner.PlannedCheck) ([]planner.PlannedChe
 }
 
 // Run executes the complete ChangeTwin workflow and stops safely for human approval or escalation.
+// The scope gate runs last, over the final candidate configs, so it preserves all
+// lab evidence and only overrides an otherwise-approvable outcome.
 func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
+	out, err := o.run(ctx, req)
+	if err != nil {
+		return out, err
+	}
+	baseCfgs := parseConfigsDir(filepath.Join(req.WorkDir, "baseline", "configs"))
+	finalCfgs := parseConfigsDir(filepath.Join(req.WorkDir, "candidate", "configs"))
+	findings := scope.Evaluate(req.Case.Ticket, baseCfgs, finalCfgs)
+	if len(findings) == 0 {
+		return out, nil
+	}
+	out.ScopeFindings = findings
+	for _, f := range findings {
+		out.Intent.Ambiguities = append(out.Intent.Ambiguities, "scope: "+f.Reason)
+	}
+	note := fmt.Sprintf("scope gate on final candidate configs: %d new origination(s) outside the authorized scope (%s)", len(findings), joinScopeNodes(findings))
+	if out.Outcome == OutcomeReadyForApproval || out.Outcome == OutcomeFixedReadyForApproval {
+		out.Outcome = OutcomeEscalateScopeAmbiguity
+		out.Safe = false
+		out.EscalationNote = note + "; lab evidence retained, LLM approval overridden"
+	} else if strings.TrimSpace(out.EscalationNote) == "" {
+		out.EscalationNote = note
+	} else {
+		out.EscalationNote += "; " + note
+	}
+	return out, nil
+}
+
+func (o *Orchestrator) run(ctx context.Context, req Request) (Result, error) {
 	if o == nil || o.planner == nil || o.runner == nil {
 		return Result{}, fmt.Errorf("orchestrator requires non-nil planner and runner")
 	}
@@ -231,23 +260,6 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	out.NexusCalls = append(out.NexusCalls, plan.ExtraUsage...)
 	if err != nil {
 		return out, fmt.Errorf("plan checks: %w", err)
-	}
-
-	// Deterministic scope gate: a new BGP origination outside the network's
-	// authorized scope is never an LLM-decidable desired effect. Escalate
-	// before any lab run and before the fix loop.
-	if findings := scope.Evaluate(req.Case.Ticket, baseCfgs, candCfgs); len(findings) > 0 {
-		out.Intent = plan.Intent
-		for _, f := range findings {
-			out.Intent.Ambiguities = append(out.Intent.Ambiguities, "scope: "+f.Reason)
-		}
-		out.ScopeFindings = findings
-		out.Outcome = OutcomeEscalateScopeAmbiguity
-		out.Safe = false
-		out.EscalationNote = fmt.Sprintf(
-			"scope gate: %d new origination(s) outside the authorized scope (%s); escalated deterministically, LLM approval disabled, fix loop not run",
-			len(findings), joinScopeNodes(findings))
-		return out, nil
 	}
 
 	plan.Items, out.StandingMerged = mergeStanding(o.cfg.Standing, plan.Items)
@@ -840,7 +852,7 @@ func FormatReportMarkdown(res Result) string {
 
 	if len(res.ScopeFindings) > 0 {
 		b.WriteString("\n## Deterministic Scope Gate (fired)\n")
-		b.WriteString("New BGP originations the gate could not prove inside the network's authorized scope. The LLM is not allowed to decide these; the change is escalated and never auto-approved:\n")
+		b.WriteString("New BGP originations in the final candidate configs that the gate could not prove inside the network's authorized scope. Lab evidence is retained; an otherwise-approvable outcome is overridden for human review:\n")
 		for _, f := range res.ScopeFindings {
 			fmt.Fprintf(&b, "- **`%s` starts originating `%s`**: %s\n", f.Node, f.Prefix, f.Reason)
 		}

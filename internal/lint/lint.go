@@ -47,9 +47,9 @@ func Checks(items []planner.PlannedCheck, origins []Origin, edits []corpus.Edit)
 }
 
 // ChecksWithConfigs is Checks with per-node FRR configs (baseline and
-// candidate). Every prefix a node originates in its candidate config
-// (network, aggregate-address, redistributed connected/static) is
-// self-originated there; prefixes originated only on the baseline are
+// candidate). Every network/redistributed prefix a node originates in its
+// candidate config is self-originated there (aggregates are excluded because
+// their local RIB route is BGP); prefixes originated only on the baseline are
 // additionally self-originated for protection checks, which must pass on the
 // pre-change baseline.
 func ChecksWithConfigs(items []planner.PlannedCheck, origins []Origin, edits []corpus.Edit, cfgs NodeConfigs) ([]planner.PlannedCheck, []planner.RejectedItem) {
@@ -114,14 +114,14 @@ func selfOriginated(origins []Origin, edits []corpus.Edit, cfgs NodeConfigs) (ma
 		if candidateSet[node] == nil {
 			candidateSet[node] = map[netip.Prefix]bool{}
 		}
-		for _, p := range cfg.OriginatedPrefixes() {
+		for _, p := range cfg.NonBGPOriginatedPrefixes() {
 			out[nodePrefix{node, p}] = true
 			candidateSet[node][p] = true
 		}
 	}
 	baselineOnly := map[nodePrefix]bool{}
 	for node, cfg := range cfgs.Baseline {
-		for _, p := range cfg.OriginatedPrefixes() {
+		for _, p := range cfg.NonBGPOriginatedPrefixes() {
 			if candidateSet[node][p] {
 				continue // still originated after the change
 			}

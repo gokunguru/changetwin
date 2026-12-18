@@ -118,8 +118,7 @@ func PredictedVerdict(res pipeline.Result) string {
 	case pipeline.OutcomeFixedReadyForApproval, pipeline.OutcomeEscalateHumanReview,
 		pipeline.OutcomeEscalateScopeAmbiguity:
 		// Fixed/escalated mean the proposed change failed validated checks
-		// before any fix; the scope gate escalates deterministically without
-		// trusting the LLM, so its verdict is also "unsafe".
+		// before any fix; a final-config scope escalation also predicts unsafe.
 		return "unsafe"
 	default:
 		return "error"

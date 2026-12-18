@@ -61,8 +61,9 @@ func setupScopeBaseDir(t *testing.T) string {
 	return base
 }
 
-// A change that makes our own router originate third-party space must be
-// escalated deterministically: no lab run, no fix loop, never auto-approved.
+// A change that makes our own router originate third-party space runs the
+// normal labs, then has its otherwise-safe approval overridden by the final
+// deterministic scope evaluation.
 func TestOrchestrator_ScopeGateEscalatesNewOutOfScopeOrigination(t *testing.T) {
 	pTrue := true
 	pl := &stubPlanner{
@@ -80,9 +81,13 @@ func TestOrchestrator_ScopeGateEscalatesNewOutOfScopeOrigination(t *testing.T) {
 			}},
 		},
 	}
+	labRuns := 0
 	rn := &stubRunner{runFn: func(target, _ string) netdryrun.RunResult {
-		t.Fatalf("scope escalation must not run any lab spec, ran %s", target)
-		return netdryrun.RunResult{}
+		labRuns++
+		if strings.Contains(target, "baseline-") {
+			return netdryrun.RunResult{Verdict: schema.VerdictFail, ExitCode: 1, Failed: 1}
+		}
+		return netdryrun.RunResult{Verdict: schema.VerdictPass, ExitCode: 0, Passed: 1}
 	}}
 	orch := New(pl, rn, Config{StrictTestTheTests: true, BatchBaseline: true, MaxFixAttempts: 2})
 	res, err := orch.Run(context.Background(), Request{
@@ -108,7 +113,10 @@ func TestOrchestrator_ScopeGateEscalatesNewOutOfScopeOrigination(t *testing.T) {
 		t.Fatalf("ambiguity line missing: %+v", res.Intent.Ambiguities)
 	}
 	if len(res.FixAttempts) != 0 {
-		t.Fatalf("fix loop must not run: %+v", res.FixAttempts)
+		t.Fatalf("passing candidate must not enter fix loop: %+v", res.FixAttempts)
+	}
+	if labRuns < 2 || res.ValidatedSHA256 == "" || res.CandidateResult.Verdict != schema.VerdictPass {
+		t.Fatalf("lab evidence was not retained: runs=%d result=%+v", labRuns, res)
 	}
 	md := FormatReportMarkdown(res)
 	if !strings.Contains(md, "Deterministic Scope Gate (fired)") || !strings.Contains(md, "8.8.8.0/24") {
@@ -118,6 +126,72 @@ func TestOrchestrator_ScopeGateEscalatesNewOutOfScopeOrigination(t *testing.T) {
 
 // A ticket-named origination passes the gate and flows through the normal
 // pipeline (here ending in approval via the stub runner).
+func TestOrchestrator_ScopeGateAttachesFindingsWithoutChangingBlockedOutcome(t *testing.T) {
+	pTrue := true
+	pl := &stubPlanner{plan: planner.Plan{
+		LabFile: "topology.clab.yml", Timeout: 180,
+		Intent: schema.Intent{Summary: "Advertise a new prefix"},
+		Items: []planner.PlannedCheck{{ID: "new-prefix", Kind: schema.KindDesiredEffect, Check: &schema.CheckSpec{
+			Type: "route", Name: "upstream learns prefix", Node: "up1", Prefix: "8.8.8.0/24", Protocol: "bgp", Present: &pTrue,
+		}}},
+	}}
+	rn := &stubRunner{runFn: func(target, _ string) netdryrun.RunResult {
+		return netdryrun.RunResult{Verdict: schema.VerdictFail, ExitCode: 1, Failed: 1}
+	}}
+	res, err := New(pl, rn, Config{StrictTestTheTests: true, BatchBaseline: true}).Run(context.Background(), Request{
+		BaseDir: setupScopeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "work"),
+		Case: corpus.Case{ID: "23-third-party", Ticket: "Apply requested BGP change.", Edits: []corpus.Edit{{Node: "pe1",
+			Append: "ip route 8.8.8.0/24 blackhole\nrouter bgp 65000\n address-family ipv4 unicast\n  network 8.8.8.0/24\n exit-address-family"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != OutcomeEscalateHumanReview || res.Safe || len(res.ScopeFindings) != 1 {
+		t.Fatalf("blocked outcome changed or findings missing: %+v", res)
+	}
+	if !strings.Contains(res.EscalationNote, "config-fix loop disabled") || !strings.Contains(res.EscalationNote, "scope gate on final") {
+		t.Fatalf("original and scope escalation notes must both survive: %q", res.EscalationNote)
+	}
+}
+
+func TestOrchestrator_ScopeGateDoesNotOverrideWhenFixRemovesOrigination(t *testing.T) {
+	pTrue := true
+	pl := &stubPlanner{
+		plan: planner.Plan{LabFile: "topology.clab.yml", Timeout: 180, Items: []planner.PlannedCheck{{
+			ID: "new-prefix", Kind: schema.KindDesiredEffect, Check: &schema.CheckSpec{
+				Type: "route", Name: "upstream learns prefix", Node: "up1", Prefix: "8.8.8.0/24", Protocol: "bgp", Present: &pTrue,
+			},
+		}}},
+		fixFunc: func(attempt int) ([]corpus.Edit, string, error) {
+			return []corpus.Edit{{Node: "pe1", Replace: "  network 8.8.8.0/24\n", With: ""}}, "remove unauthorized origination", nil
+		},
+	}
+	// The first candidate run fails; the post-fix run passes.
+	candidateRuns := 0
+	rn := &stubRunner{}
+	rn.runFn = func(target, _ string) netdryrun.RunResult {
+		if strings.Contains(target, "baseline-") {
+			return netdryrun.RunResult{Verdict: schema.VerdictFail, ExitCode: 1, Failed: 1}
+		}
+		candidateRuns++
+		if candidateRuns == 1 {
+			return netdryrun.RunResult{Verdict: schema.VerdictFail, ExitCode: 1, Failed: 1}
+		}
+		return netdryrun.RunResult{Verdict: schema.VerdictPass, ExitCode: 0, Passed: 1}
+	}
+	res, err := New(pl, rn, Config{StrictTestTheTests: true, BatchBaseline: true, MaxFixAttempts: 2}).Run(context.Background(), Request{
+		BaseDir: setupScopeBaseDir(t), WorkDir: filepath.Join(t.TempDir(), "work"),
+		Case: corpus.Case{ID: "23-third-party", Ticket: "Apply requested BGP change.", Edits: []corpus.Edit{{Node: "pe1",
+			Append: "ip route 8.8.8.0/24 blackhole\nrouter bgp 65000\n address-family ipv4 unicast\n  network 8.8.8.0/24\n exit-address-family"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != OutcomeFixedReadyForApproval || !res.Safe || len(res.ScopeFindings) != 0 || len(res.FixAttempts) != 1 {
+		t.Fatalf("fix removed the origination; fixed outcome must stand: %+v", res)
+	}
+}
+
 func TestOrchestrator_ScopeGatePassesTicketNamedOrigination(t *testing.T) {
 	pTrue := true
 	pl := &stubPlanner{

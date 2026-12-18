@@ -296,6 +296,59 @@ func TestGateFiresOnRedistributeConnectedLeak(t *testing.T) {
 	}
 }
 
+func TestGateHonorsOutboundContainment(t *testing.T) {
+	base := labConfigs()
+	filtered := strings.Replace(fixturePE1, "router bgp 65000", `ip prefix-list THIRD-PARTY seq 10 permit 8.8.8.0/24
+route-map CONTAIN-NEW deny 10
+ match ip address prefix-list THIRD-PARTY
+route-map CONTAIN-NEW permit 20
+router bgp 65000`, 1)
+	filtered = strings.Replace(filtered, "  neighbor 10.0.1.2 route-map FROM-CUSTOMER in", "  neighbor 10.0.1.2 route-map FROM-CUSTOMER in\n  neighbor 10.0.1.2 route-map CONTAIN-NEW out\n  neighbor 10.0.2.2 route-map CONTAIN-NEW out", 1)
+	base["pe1"] = frrconf.Parse(filtered)
+	edits := []corpus.Edit{{Node: "pe1", Append: "ip route 8.8.8.0/24 blackhole\nrouter bgp 65000\n address-family ipv4 unicast\n  network 8.8.8.0/24\n exit-address-family"}}
+	candidate := make(map[string]frrconf.Config, len(base))
+	for node, cfg := range base {
+		candidate[node] = cfg
+	}
+	candidate["pe1"] = frrconf.Parse(filtered + edits[0].Append)
+	if findings := Evaluate("Apply requested change.", base, candidate); len(findings) != 0 {
+		t.Fatalf("outbound deny contains the new origination: %+v", findings)
+	}
+}
+
+func TestGateDoesNotUseIPv6SessionsToJudgeIPv4Prefixes(t *testing.T) {
+	base := labConfigs()
+	base["v6-customer"] = frrconf.Parse(`hostname v6-customer
+interface eth1
+ ipv6 address 2001:db8:1::1/64
+router bgp 65100
+ neighbor 2001:db8:1::2 remote-as 65999
+ address-family ipv6 unicast
+  neighbor 2001:db8:1::2 route-map ALLOW-ALL in
+ exit-address-family
+route-map ALLOW-ALL permit 10
+`)
+	base["v6-external"] = frrconf.Parse(`hostname v6-external
+interface eth1
+ ipv6 address 2001:db8:1::2/64
+router bgp 65999
+ neighbor 2001:db8:1::1 remote-as 65100
+ address-family ipv6 unicast
+  neighbor 2001:db8:1::1 route-map ALLOW-ALL in
+ exit-address-family
+route-map ALLOW-ALL permit 10
+`)
+	edits := []corpus.Edit{{Node: "ce1", Append: "ip route 8.8.8.0/24 blackhole\nrouter bgp 65100\n address-family ipv4 unicast\n  network 8.8.8.0/24\n exit-address-family"}}
+	candidate := apply(t, base, edits)
+	// apply writes generic hostnames for the additional nodes, so preserve their
+	// parsed candidate configs explicitly; the change itself only touches ce1.
+	candidate["v6-customer"] = base["v6-customer"]
+	candidate["v6-external"] = base["v6-external"]
+	if findings := Evaluate("Apply requested customer change.", base, candidate); len(findings) != 0 {
+		t.Fatalf("IPv4 containment must not be overridden by an unrelated IPv6 session: %+v", findings)
+	}
+}
+
 func TestGateIgnoresChangesWithoutNewOriginations(t *testing.T) {
 	// A route-map tweak, a timer change and a static blackhole without a
 	// network statement add no origination: the gate must stay silent and

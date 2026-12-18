@@ -228,6 +228,124 @@ router bgp 65000
 	if pg := c.Neighbors["CUSTOMERS"]; pg == nil || !pg.IsPeerGroup {
 		t.Fatalf("peer-group: %+v", pg)
 	}
+
+	mixed := Parse(`hostname pe1
+router bgp 65000
+ neighbor CUSTOMERS peer-group
+ neighbor CUSTOMERS prefix-list ASSIGNED in
+ neighbor 10.0.1.2 remote-as 65100
+ neighbor 10.0.1.2 peer-group CUSTOMERS
+ address-family ipv4 unicast
+  neighbor 10.0.1.2 route-map SET-LOCAL-PREF in
+ exit-address-family
+`)
+	rm, pl, found = mixed.SessionInboundFilter("10.0.1.2")
+	if !found || rm != "SET-LOCAL-PREF" || pl != "ASSIGNED" {
+		t.Fatalf("filters must inherit independently: %q %q %v", rm, pl, found)
+	}
+}
+
+func TestAddressFamilyAndPeerGroupRegression(t *testing.T) {
+	c := Parse(`hostname r1
+interface eth1
+ ip address 10.0.0.1/30
+ ipv6 address 2001:db8:1::1/64
+!
+ipv6 route 2001:db8:ffff::/48 blackhole
+ip prefix-list V4 seq 10 permit 10.0.0.0/8 le 24
+ipv6 prefix-list V6 seq 10 permit 2001:db8::/32 le 64
+route-map V6-IN permit 10
+ match ipv6 address prefix-list V6
+!
+router bgp 65000
+ neighbor INTERNAL peer-group
+ neighbor INTERNAL remote-as 65000
+ neighbor 10.0.0.2 peer-group INTERNAL
+ neighbor 2001:db8:1::2 remote-as 65100
+ address-family ipv4 unicast
+  redistribute connected
+  network 10.100.0.0/16 route-map ALLOW
+ exit-address-family
+ address-family ipv6 unicast
+  redistribute static
+  neighbor 2001:db8:1::2 route-map V6-IN in
+ exit-address-family
+ neighbor 10.0.0.2 prefix-list V4 in
+!
+route-map ALLOW permit 10
+`)
+	if got := c.ExternalNeighbors(); len(got) != 1 || got[0].Key != "2001:db8:1::2" {
+		t.Fatalf("peer-group remote-as inheritance / external neighbors = %+v", got)
+	}
+	rm, pl, found := c.SessionInboundFilterForPrefix("2001:db8:1::2", netip.MustParsePrefix("2001:db8:2::/48"))
+	if !found || rm != "V6-IN" || pl != "" {
+		t.Fatalf("IPv6 inbound filter = %q %q %v", rm, pl, found)
+	}
+	rm, pl, found = c.SessionInboundFilter("10.0.0.2")
+	if !found || rm != "" || pl != "V4" {
+		t.Fatalf("exit-address-family must restore IPv4/global context: %q %q %v", rm, pl, found)
+	}
+	if action := c.RouteMapActionFor("V6-IN", netip.MustParsePrefix("2001:db8:2::/48")); action != RouteMapPermitExplicit {
+		t.Fatalf("IPv6 prefix-list through route-map = %v", action)
+	}
+	got := prefixStrings(c.OriginatedPrefixes())
+	for _, unwanted := range []string{"2001:db8:1::/64"} { // IPv4 redistribute must not import IPv6 connected routes.
+		if containsString(got, unwanted) {
+			t.Fatalf("cross-family redistribution: %v", got)
+		}
+	}
+	for _, want := range []string{"10.0.0.0/30", "10.100.0.0/16", "2001:db8:ffff::/48"} {
+		if !containsString(got, want) {
+			t.Errorf("missing originated %s in %v", want, got)
+		}
+	}
+}
+
+func TestPrefixListAutomaticSequenceAndReplacement(t *testing.T) {
+	c := Parse(`hostname r1
+ip prefix-list P permit 10.0.0.0/8
+ip prefix-list P seq 10 deny 10.1.0.0/16
+ip prefix-list P permit 10.2.0.0/16
+`)
+	if got := []int{c.PrefixLists["P"].Entries[0].Seq, c.PrefixLists["P"].Entries[1].Seq, c.PrefixLists["P"].Entries[2].Seq}; got[0] != 5 || got[1] != 10 || got[2] != 15 {
+		t.Fatalf("automatic sequences = %v, want [5 10 15]", got)
+	}
+	c = Parse(`hostname r1
+ip prefix-list P seq 0 deny 10.0.0.0/8
+ip prefix-list P seq 0 permit 10.0.0.0/8
+`)
+	if len(c.PrefixLists["P"].Entries) != 1 || c.PrefixLists["P"].Entries[0].Deny {
+		t.Fatalf("explicit seq 0 must replace the prior entry: %+v", c.PrefixLists["P"].Entries)
+	}
+}
+
+func TestAggregateSummaryOnlyAndRouteMapHeaderReplacement(t *testing.T) {
+	c := Parse(`hostname r1
+router bgp 65000
+ address-family ipv4 unicast
+  aggregate-address 192.0.2.0/24 summary-only
+ exit-address-family
+route-map R deny 10
+route-map R permit 10
+route-map DEFAULT-SEQ permit
+`)
+	if got := prefixStrings(c.OriginatedPrefixes()); len(got) != 1 || got[0] != "192.0.2.0/24" {
+		t.Fatalf("summary-only aggregate missing: %v", got)
+	}
+	if got := c.RouteMapActionFor("R", netip.MustParsePrefix("8.8.8.0/24")); got != RouteMapPermitAll {
+		t.Fatalf("re-entered permit header did not replace deny: %v", got)
+	}
+	if got := c.RouteMapActionFor("DEFAULT-SEQ", netip.MustParsePrefix("8.8.8.0/24")); got != RouteMapPermitAll || c.RouteMaps["DEFAULT-SEQ"].Entries[0].Seq != 10 {
+		t.Fatalf("route-map default sequence must be 10: %v %+v", got, c.RouteMaps["DEFAULT-SEQ"])
+	}
+}
+
+func prefixStrings(ps []netip.Prefix) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.String()
+	}
+	return out
 }
 
 func TestSupportingFilesAreNotRouterConfigs(t *testing.T) {

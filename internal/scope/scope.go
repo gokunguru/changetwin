@@ -108,6 +108,10 @@ func inScope(node string, p netip.Prefix, ticketPrefixes []netip.Prefix, baselin
 			continue // local AS unknown: only the node itself can be checked
 		}
 		for _, nb := range candidate[s].ExternalNeighbors() {
+			addr, err := netip.ParseAddr(nb.Key)
+			if err == nil && addr.Is6() != p.Addr().Is6() {
+				continue // IPv4 prefixes cannot leak over an IPv6 BGP session, or vice versa.
+			}
 			if detail, leak := sessionLeak(candidate, s, nb, p); leak {
 				leaks = append(leaks, detail)
 			}
@@ -137,6 +141,23 @@ func sessionLeak(candidate map[string]frrconf.Config, s string, nb frrconf.Neigh
 	if !ok {
 		return fmt.Sprintf("%s's session to %s is not on a shared link subnet, so the remote filter cannot be located", s, nb.Key), true
 	}
+	// A local outbound filter can contain the route before it reaches the
+	// remote session. Explicit permits do not authorize the space by themselves;
+	// the remote side still has to contain or authorize it below.
+	outRM, outPL, outFound := candidate[s].SessionOutboundFilterForPrefix(nb.Key, p)
+	if outFound {
+		if outPL != "" {
+			if matched, permitted := candidate[s].PrefixListMatch(outPL, p); !matched || !permitted {
+				return "", false
+			}
+		}
+		if outRM != "" {
+			switch candidate[s].RouteMapActionFor(outRM, p) {
+			case frrconf.RouteMapDeny, frrconf.RouteMapNoMatch:
+				return "", false
+			}
+		}
+	}
 	remoteNode := ""
 	for _, m := range sortedNodes(candidate) {
 		if m == s {
@@ -154,7 +175,7 @@ func sessionLeak(candidate map[string]frrconf.Config, s string, nb frrconf.Neigh
 		return "", false
 	}
 	peer := fmt.Sprintf("neighbor %s (AS%d)", remoteNode, nb.RemoteAS)
-	rm, pl, found := candidate[remoteNode].SessionInboundFilter(local.Addr().String())
+	rm, pl, found := candidate[remoteNode].SessionInboundFilterForPrefix(local.Addr().String(), p)
 	if !found {
 		return "", false // session absent on the remote side
 	}

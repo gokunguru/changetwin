@@ -16,22 +16,27 @@ import (
 
 // Network is one BGP "network" statement.
 type Network struct {
-	Prefix   netip.Prefix
-	RouteMap string // non-empty when "network P route-map RM"; the map may deny it
+	Prefix        netip.Prefix
+	RouteMap      string // non-empty when "network P route-map RM"; the map may deny it
+	AddressFamily string // "ipv4" (the default) or "ipv6"
 }
 
 // Neighbor is one BGP neighbor, keyed by its address or, for peer-group
 // definitions, by the peer-group name.
 type Neighbor struct {
-	Key           string
-	IsPeerGroup   bool
-	RemoteAS      int
-	PeerGroup     string // peer-group this neighbor is assigned to
-	RouteMapIn    string
-	RouteMapOut   string
-	PrefixListIn  string
-	PrefixListOut string
-	Description   string
+	Key            string
+	IsPeerGroup    bool
+	RemoteAS       int
+	PeerGroup      string // peer-group this neighbor is assigned to
+	RouteMapIn     string
+	RouteMapOut    string
+	PrefixListIn   string
+	PrefixListOut  string
+	RouteMapIn6    string
+	RouteMapOut6   string
+	PrefixListIn6  string
+	PrefixListOut6 string
+	Description    string
 }
 
 // PrefixEntry is one "ip prefix-list" line.
@@ -79,6 +84,9 @@ type Config struct {
 	RouteMaps     map[string]*RouteMap
 	Interfaces    []Interface
 	StaticRoutes  []netip.Prefix
+
+	redistributeAF map[string]string
+	redistributeRM map[string]string
 }
 
 // IsRouterConfig reports whether the parsed text looks like an FRR router
@@ -93,9 +101,11 @@ func (c Config) IsRouterConfig() bool {
 // that are understood.
 func Parse(text string) Config {
 	c := Config{
-		Neighbors:   map[string]*Neighbor{},
-		PrefixLists: map[string]*PrefixList{},
-		RouteMaps:   map[string]*RouteMap{},
+		Neighbors:      map[string]*Neighbor{},
+		PrefixLists:    map[string]*PrefixList{},
+		RouteMaps:      map[string]*RouteMap{},
+		redistributeAF: map[string]string{},
+		redistributeRM: map[string]string{},
 	}
 	getNeighbor := func(key string) *Neighbor {
 		if n, ok := c.Neighbors[key]; ok {
@@ -109,7 +119,8 @@ func Parse(text string) Config {
 	section := "" // "bgp", "router" (non-BGP), "interface", "routemap"
 	ifaceIdx := -1
 	curRouteMap := ""
-	curRouteMapSeq := 0
+	curRouteMapSeq := 10
+	bgpAF := "ipv4"
 
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimRight(raw, "\r")
@@ -130,6 +141,7 @@ func Parse(text string) Config {
 			case f[0] == "router" && len(f) >= 2:
 				if f[1] == "bgp" {
 					section = "bgp"
+					bgpAF = "ipv4"
 					if len(f) >= 3 {
 						if asn, err := strconv.Atoi(f[2]); err == nil {
 							c.ASN = asn
@@ -142,18 +154,20 @@ func Parse(text string) Config {
 				section = "interface"
 				c.Interfaces = append(c.Interfaces, Interface{Name: f[1]})
 				ifaceIdx = len(c.Interfaces) - 1
-			case f[0] == "route-map" && len(f) >= 4:
+			case f[0] == "route-map" && len(f) >= 3:
 				section = "routemap"
 				curRouteMap = f[1]
-				curRouteMapSeq = 0
-				if seq, err := strconv.Atoi(f[3]); err == nil {
-					curRouteMapSeq = seq
+				curRouteMapSeq = 10
+				if len(f) >= 4 {
+					if seq, err := strconv.Atoi(f[3]); err == nil {
+						curRouteMapSeq = seq
+					}
 				}
-				c.mergeRouteMapEntry(f[1], parseRouteMapHeader(f))
-			case f[0] == "ip" && len(f) >= 2 && f[1] == "prefix-list":
+				c.mergeRouteMapHeader(f[1], parseRouteMapHeader(f))
+			case (f[0] == "ip" || f[0] == "ipv6") && len(f) >= 2 && f[1] == "prefix-list":
 				c.parsePrefixListLine(f)
 				section = ""
-			case f[0] == "ip" && len(f) >= 2 && f[1] == "route" && len(f) >= 3:
+			case (f[0] == "ip" || f[0] == "ipv6") && len(f) >= 2 && f[1] == "route" && len(f) >= 3:
 				if p, err := netip.ParsePrefix(f[2]); err == nil {
 					c.StaticRoutes = append(c.StaticRoutes, p.Masked())
 				}
@@ -172,9 +186,9 @@ func Parse(text string) Config {
 		}
 		switch section {
 		case "bgp":
-			c.parseBGPLine(f, negate, getNeighbor)
+			bgpAF = c.parseBGPLine(f, negate, getNeighbor, bgpAF)
 		case "interface":
-			if ifaceIdx >= 0 && len(f) >= 3 && f[0] == "ip" && f[1] == "address" && !negate {
+			if ifaceIdx >= 0 && len(f) >= 3 && (f[0] == "ip" || f[0] == "ipv6") && f[1] == "address" && !negate {
 				if p, err := netip.ParsePrefix(f[2]); err == nil {
 					c.Interfaces[ifaceIdx].Addresses = append(c.Interfaces[ifaceIdx].Addresses, p)
 				}
@@ -194,7 +208,7 @@ func Parse(text string) Config {
 }
 
 func parseRouteMapHeader(f []string) RouteMapEntry {
-	e := RouteMapEntry{Seq: 0}
+	e := RouteMapEntry{Seq: 10}
 	if len(f) >= 4 {
 		if seq, err := strconv.Atoi(f[3]); err == nil {
 			e.Seq = seq
@@ -204,6 +218,16 @@ func parseRouteMapHeader(f []string) RouteMapEntry {
 		e.Deny = true
 	}
 	return e
+}
+
+func (c *Config) mergeRouteMapHeader(name string, e RouteMapEntry) {
+	c.mergeRouteMapEntry(name, e)
+	for i := range c.RouteMaps[name].Entries {
+		if c.RouteMaps[name].Entries[i].Seq == e.Seq {
+			c.RouteMaps[name].Entries[i].Deny = e.Deny
+			return
+		}
+	}
 }
 
 // mergeRouteMapEntry adds a clause, merging into an existing clause with the
@@ -232,7 +256,7 @@ func (c *Config) parseRouteMapBodyLine(name string, seq int, f []string) {
 		return // set clauses and others do not change prefix matching
 	}
 	e := RouteMapEntry{Seq: seq, HasOtherMatch: true}
-	if f[1] == "ip" && len(f) >= 5 && f[2] == "address" && f[3] == "prefix-list" {
+	if (f[1] == "ip" || f[1] == "ipv6") && len(f) >= 5 && f[2] == "address" && f[3] == "prefix-list" {
 		e = RouteMapEntry{Seq: seq, MatchPrefixLists: appendUnique(nil, f[4:]...)}
 	}
 	c.mergeRouteMapEntry(name, e)
@@ -291,71 +315,90 @@ func (c *Config) parsePrefixListLine(f []string) {
 		pl = &PrefixList{}
 		c.PrefixLists[name] = pl
 	}
-	for j := range pl.Entries {
-		if pl.Entries[j].Seq == e.Seq && e.Seq != 0 {
-			pl.Entries[j] = e
-			return
+	explicitSeq := seq != 0 || (len(f) >= 5 && f[3] == "seq" && f[4] == "0")
+	if explicitSeq {
+		for j := range pl.Entries {
+			if pl.Entries[j].Seq == e.Seq {
+				pl.Entries[j] = e
+				return
+			}
 		}
-	}
-	if e.Seq == 0 {
-		e.Seq = len(pl.Entries) * 10
+	} else {
+		// FRR starts automatic sequence numbers at 5 and increments by 5.
+		e.Seq = 5
+		if len(pl.Entries) > 0 {
+			e.Seq = pl.Entries[len(pl.Entries)-1].Seq + 5
+		}
 	}
 	pl.Entries = append(pl.Entries, e)
 }
 
-func (c *Config) parseBGPLine(f []string, negate bool, getNeighbor func(string) *Neighbor) {
+func (c *Config) parseBGPLine(f []string, negate bool, getNeighbor func(string) *Neighbor, af string) string {
+	if len(f) == 1 && (f[0] == "exit-address-family" || f[0] == "exit") {
+		return "ipv4"
+	}
 	if len(f) < 2 {
-		return
+		return af
 	}
 	switch f[0] {
-	case "address-family", "exit-address-family", "exit":
-		return
+	case "address-family":
+		return f[1]
 	case "network":
 		p, err := netip.ParsePrefix(f[1])
 		if err != nil {
-			return
+			return af
 		}
 		if negate {
 			c.removeNetwork(p)
-			return
+			return af
 		}
 		if len(f) >= 3 && f[2] == "backdoor" {
-			return
+			return af
 		}
 		rm := ""
 		if len(f) >= 4 && f[2] == "route-map" {
 			rm = f[3]
 		}
 		c.removeNetwork(p) // a re-entered network line replaces the previous one
-		c.Networks = append(c.Networks, Network{Prefix: p.Masked(), RouteMap: rm})
+		c.Networks = append(c.Networks, Network{Prefix: p.Masked(), RouteMap: rm, AddressFamily: af})
 	case "aggregate-address":
 		p, err := netip.ParsePrefix(f[1])
 		if err != nil {
-			return
+			return af
 		}
 		p = p.Masked()
 		if negate {
 			c.Aggregates = removePrefix(c.Aggregates, p)
-			return
+			return af
 		}
 		if !containsPrefix(c.Aggregates, p) {
 			c.Aggregates = append(c.Aggregates, p)
 		}
 	case "redistribute":
 		proto := f[1]
+		key := af + "\x00" + proto
 		if negate {
+			delete(c.redistributeAF, key)
+			delete(c.redistributeRM, key)
 			c.Redistributes = removeString(c.Redistributes, proto)
-			return
+			return af
 		}
 		if !containsString(c.Redistributes, proto) {
 			c.Redistributes = append(c.Redistributes, proto)
 		}
+		c.redistributeAF[key] = proto
+		for i := 2; i+1 < len(f); i++ {
+			if f[i] == "route-map" {
+				c.redistributeRM[key] = f[i+1]
+			}
+		}
 	case "neighbor":
-		c.parseNeighborLine(f, negate, getNeighbor)
+		c.parseNeighborLine(f, negate, getNeighbor, af)
 	}
+	return af
 }
 
-func (c Config) parseNeighborLine(f []string, negate bool, getNeighbor func(string) *Neighbor) {
+func (c Config) parseNeighborLine(f []string, negate bool, getNeighbor func(string) *Neighbor, af string) {
 	// neighbor KEY <subcommand> [args...]
 	if len(f) < 3 {
 		return
@@ -363,7 +406,9 @@ func (c Config) parseNeighborLine(f []string, negate bool, getNeighbor func(stri
 	n := getNeighbor(f[1])
 	switch {
 	case f[2] == "remote-as" && len(f) >= 4:
-		if asn, err := strconv.Atoi(f[3]); err == nil {
+		if negate {
+			n.RemoteAS = 0
+		} else if asn, err := strconv.Atoi(f[3]); err == nil {
 			n.RemoteAS = asn
 		}
 	case f[2] == "peer-group" && len(f) == 3:
@@ -374,32 +419,39 @@ func (c Config) parseNeighborLine(f []string, negate bool, getNeighbor func(stri
 		} else {
 			n.PeerGroup = f[3]
 		}
-	case f[2] == "route-map" && len(f) >= 5 && f[4] == "in":
-		if negate && n.RouteMapIn == f[3] {
-			n.RouteMapIn = ""
-		} else if !negate {
-			n.RouteMapIn = f[3]
-		}
-	case f[2] == "route-map" && len(f) >= 5 && f[4] == "out":
-		if negate && n.RouteMapOut == f[3] {
-			n.RouteMapOut = ""
-		} else if !negate {
-			n.RouteMapOut = f[3]
-		}
-	case f[2] == "prefix-list" && len(f) >= 5 && f[4] == "in":
-		if negate && n.PrefixListIn == f[3] {
-			n.PrefixListIn = ""
-		} else if !negate {
-			n.PrefixListIn = f[3]
-		}
-	case f[2] == "prefix-list" && len(f) >= 5 && f[4] == "out":
-		if negate && n.PrefixListOut == f[3] {
-			n.PrefixListOut = ""
-		} else if !negate {
-			n.PrefixListOut = f[3]
-		}
+	case f[2] == "route-map" && len(f) >= 5 && (f[4] == "in" || f[4] == "out"):
+		setNeighborFilter(n, af, f[2], f[4], f[3], negate)
+	case f[2] == "prefix-list" && len(f) >= 5 && (f[4] == "in" || f[4] == "out"):
+		setNeighborFilter(n, af, f[2], f[4], f[3], negate)
 	case f[2] == "description" && len(f) >= 4:
 		n.Description = strings.Join(f[3:], " ")
+	}
+}
+
+func setNeighborFilter(n *Neighbor, af, kind, direction, value string, negate bool) {
+	field := &n.RouteMapIn
+	switch {
+	case af == "ipv6" && kind == "route-map" && direction == "in":
+		field = &n.RouteMapIn6
+	case af == "ipv6" && kind == "route-map":
+		field = &n.RouteMapOut6
+	case af == "ipv6" && direction == "in":
+		field = &n.PrefixListIn6
+	case af == "ipv6":
+		field = &n.PrefixListOut6
+	case kind == "route-map" && direction == "out":
+		field = &n.RouteMapOut
+	case kind == "prefix-list" && direction == "in":
+		field = &n.PrefixListIn
+	case kind == "prefix-list":
+		field = &n.PrefixListOut
+	}
+	if negate {
+		if *field == value {
+			*field = ""
+		}
+	} else {
+		*field = value
 	}
 }
 
@@ -414,14 +466,21 @@ func (c *Config) removeNetwork(p netip.Prefix) {
 }
 
 // OriginatedPrefixes lists the prefixes this router injects into BGP on its
-// own: plain network statements (a route-mapped network may be denied by its
-// map, so it is not counted), aggregate-address aggregates, and connected or
-// static prefixes while the matching redistribute is configured.
+// own: network statements permitted by their route-map, aggregate-address
+// aggregates (including summary-only), and connected/static prefixes while the
+// matching address-family redistribute is configured and permitted.
 func (c Config) OriginatedPrefixes() []netip.Prefix {
-	red := map[string]bool{}
-	for _, p := range c.Redistributes {
-		red[p] = true
-	}
+	return c.originatedPrefixes(true)
+}
+
+// NonBGPOriginatedPrefixes lists local network/redistributed prefixes whose
+// RIB entries are connected or static rather than BGP. Unlike an aggregate,
+// these make a positive "via bgp" RIB check on the same router impossible.
+func (c Config) NonBGPOriginatedPrefixes() []netip.Prefix {
+	return c.originatedPrefixes(false)
+}
+
+func (c Config) originatedPrefixes(includeAggregates bool) []netip.Prefix {
 	var out []netip.Prefix
 	seen := map[netip.Prefix]bool{}
 	add := func(p netip.Prefix) {
@@ -431,27 +490,67 @@ func (c Config) OriginatedPrefixes() []netip.Prefix {
 			out = append(out, p)
 		}
 	}
+	permitted := func(rm string, p netip.Prefix) bool {
+		if rm == "" {
+			return true
+		}
+		action := c.RouteMapActionFor(rm, p)
+		return action == RouteMapPermitExplicit || action == RouteMapPermitAll
+	}
 	for _, n := range c.Networks {
-		if n.RouteMap == "" {
+		if permitted(n.RouteMap, n.Prefix) {
 			add(n.Prefix)
 		}
 	}
-	for _, a := range c.Aggregates {
-		add(a)
+	if includeAggregates {
+		for _, a := range c.Aggregates {
+			add(a)
+		}
 	}
-	if red["connected"] {
-		for _, ifc := range c.Interfaces {
-			for _, a := range ifc.Addresses {
-				add(a)
+	redistributes := c.redistributeAF
+	if len(redistributes) == 0 {
+		// Preserve useful behavior for manually constructed Config values.
+		redistributes = map[string]string{}
+		for _, proto := range c.Redistributes {
+			redistributes["ipv4\x00"+proto] = proto
+		}
+	}
+	for key, proto := range redistributes {
+		af := strings.SplitN(key, "\x00", 2)[0]
+		forEachRoutablePrefix := func(addPrefix func(netip.Prefix)) {}
+		switch proto {
+		case "connected":
+			forEachRoutablePrefix = func(addPrefix func(netip.Prefix)) {
+				for _, ifc := range c.Interfaces {
+					for _, a := range ifc.Addresses {
+						addPrefix(a)
+					}
+				}
 			}
+		case "static":
+			forEachRoutablePrefix = func(addPrefix func(netip.Prefix)) {
+				for _, p := range c.StaticRoutes {
+					addPrefix(p)
+				}
+			}
+		default:
+			continue
 		}
+		forEachRoutablePrefix(func(p netip.Prefix) {
+			if (af == "ipv6") == p.Addr().Is6() && permitted(c.redistributeRM[key], p) {
+				add(p)
+			}
+		})
 	}
-	if red["static"] {
-		for _, s := range c.StaticRoutes {
-			add(s)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Addr().Is4() != out[j].Addr().Is4() {
+			return out[i].Addr().Is4()
 		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Addr().Less(out[j].Addr()) })
+		if out[i].Addr() != out[j].Addr() {
+			return out[i].Addr().Less(out[j].Addr())
+		}
+		return out[i].Bits() < out[j].Bits()
+	})
 	return out
 }
 
@@ -473,10 +572,13 @@ func (c Config) ExternalNeighbors() []Neighbor {
 		if n.IsPeerGroup {
 			continue
 		}
-		if c.ASN != 0 && n.RemoteAS == c.ASN {
+		remoteAS := c.effectiveRemoteAS(n, map[string]bool{})
+		if remoteAS == 0 || (c.ASN != 0 && remoteAS == c.ASN) {
 			continue
 		}
-		out = append(out, *n)
+		copy := *n
+		copy.RemoteAS = remoteAS
+		out = append(out, copy)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
@@ -496,21 +598,68 @@ func (c Config) LocalAddressFor(remote netip.Addr) (netip.Prefix, bool) {
 	return netip.Prefix{}, false
 }
 
-// SessionInboundFilter reports the inbound filter applied on this router's
+func (c Config) effectiveRemoteAS(n *Neighbor, seen map[string]bool) int {
+	if n.RemoteAS != 0 || n.PeerGroup == "" || seen[n.Key] {
+		return n.RemoteAS
+	}
+	seen[n.Key] = true
+	if pg := c.Neighbors[n.PeerGroup]; pg != nil {
+		return c.effectiveRemoteAS(pg, seen)
+	}
+	return 0
+}
+
+// SessionInboundFilter reports the IPv4 inbound filter applied on this router's
 // BGP session with the neighbor at addr, resolving peer-group inheritance.
 // found is false when no such neighbor session is configured.
 func (c Config) SessionInboundFilter(addr string) (routeMap, prefixList string, found bool) {
+	return c.sessionFilter(addr, false, true)
+}
+
+// SessionInboundFilterForPrefix is SessionInboundFilter for the address family
+// of p. IPv4 and IPv6 sessions may intentionally carry different filters.
+func (c Config) SessionInboundFilterForPrefix(addr string, p netip.Prefix) (routeMap, prefixList string, found bool) {
+	return c.sessionFilter(addr, p.Addr().Is6(), true)
+}
+
+// SessionOutboundFilterForPrefix returns the outbound filter for p's family.
+func (c Config) SessionOutboundFilterForPrefix(addr string, p netip.Prefix) (routeMap, prefixList string, found bool) {
+	return c.sessionFilter(addr, p.Addr().Is6(), false)
+}
+
+func (c Config) sessionFilter(addr string, ipv6, inbound bool) (routeMap, prefixList string, found bool) {
 	n := c.Neighbors[addr]
 	if n == nil || n.IsPeerGroup {
 		return "", "", false
 	}
-	routeMap, prefixList = n.RouteMapIn, n.PrefixListIn
-	if routeMap == "" && prefixList == "" && n.PeerGroup != "" {
+	routeMap, prefixList = neighborFilters(n, ipv6, inbound)
+	// A directly configured filter of one kind does not suppress inheritance
+	// of the other kind from the peer-group.
+	if (routeMap == "" || prefixList == "") && n.PeerGroup != "" {
 		if pg := c.Neighbors[n.PeerGroup]; pg != nil {
-			routeMap, prefixList = pg.RouteMapIn, pg.PrefixListIn
+			pgRM, pgPL := neighborFilters(pg, ipv6, inbound)
+			if routeMap == "" {
+				routeMap = pgRM
+			}
+			if prefixList == "" {
+				prefixList = pgPL
+			}
 		}
 	}
 	return routeMap, prefixList, true
+}
+
+func neighborFilters(n *Neighbor, ipv6, inbound bool) (routeMap, prefixList string) {
+	if ipv6 {
+		if inbound {
+			return n.RouteMapIn6, n.PrefixListIn6
+		}
+		return n.RouteMapOut6, n.PrefixListOut6
+	}
+	if inbound {
+		return n.RouteMapIn, n.PrefixListIn
+	}
+	return n.RouteMapOut, n.PrefixListOut
 }
 
 // PrefixListMatch reports whether prefix p is matched by the named
