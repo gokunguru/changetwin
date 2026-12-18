@@ -117,7 +117,8 @@ func (t Topology) Origins() []lint.Origin {
 //   - customers reach every upstream and peer host (data plane);
 //   - valley-free: routes learned from an upstream or peer (including the default)
 //     are never announced to another upstream or peer;
-//   - infrastructure subnets and loopbacks never leave the AS.
+//   - infrastructure subnets and loopbacks never leave the AS (no upstream, peer
+//     or customer learns them over BGP).
 func Compile(t Topology) []planner.PlannedCheck {
 	hold := t.HoldSeconds
 	if hold <= 0 {
@@ -210,6 +211,14 @@ func Compile(t Topology) []planner.PlannedCheck {
 		for _, p := range t.Infra {
 			add(fmt.Sprintf("no-infra-%s-%s", x.Name, slug(p)), fmt.Sprintf("%s does not receive infrastructure prefix %s", x.Name, p),
 				schema.CheckSpec{Type: "route", Node: x.Name, Prefix: p, Protocol: "bgp", Present: &no, Hold: hold})
+		}
+	}
+	// Customers are outside the AS too: infrastructure must not reach them over BGP
+	// (their directly connected link subnet stays connected, never BGP-learned).
+	for _, c := range customers {
+		for _, p := range t.Infra {
+			add(fmt.Sprintf("no-infra-%s-%s", c.Name, slug(p)), fmt.Sprintf("%s does not receive infrastructure prefix %s", c.Name, p),
+				schema.CheckSpec{Type: "route", Node: c.Name, Prefix: p, Protocol: "bgp", Present: &no, Hold: hold})
 		}
 	}
 	return out

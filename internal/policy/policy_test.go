@@ -66,10 +66,11 @@ func TestCompileCorpusPolicy(t *testing.T) {
 	find(byID, "policy-no-transit-peer1-up1-203-0-113-0-24", t)
 	find(byID, "policy-no-default-peer1", t)
 	find(byID, "policy-no-infra-up1-10-255-0-2-32", t)
+	find(byID, "policy-no-infra-ce1-10-0-2-0-30", t)
 	if _, ok := byID["policy-no-default-up1"]; ok {
 		t.Fatal("the upstream sends the default; no absence check there")
 	}
-	if len(items) != 4+4+3+2+2+1+6*2 {
+	if len(items) != 4+4+3+2+2+1+6*3 {
 		t.Fatalf("unexpected standing check count %d", len(items))
 	}
 }
