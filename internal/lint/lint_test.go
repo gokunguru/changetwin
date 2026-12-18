@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/frrconf"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
 )
@@ -113,5 +114,122 @@ func TestLintNeverRejectsChecksThatCanPass(t *testing.T) {
 	}}
 	if _, rej := Checks([]planner.PlannedCheck{scen}, corpusOrigins, nil); len(rej) != 1 {
 		t.Fatalf("unrelated impossible check inside an injection scenario was kept")
+	}
+}
+
+func TestAggregateOnlyOriginatorCanHaveBGPRIBRoute(t *testing.T) {
+	cfg := frrconf.Parse(`hostname r1
+router bgp 65000
+ address-family ipv4 unicast
+  aggregate-address 192.0.2.0/24 summary-only
+ exit-address-family
+`)
+	items := []planner.PlannedCheck{item("aggregate", schema.CheckSpec{
+		Type: "route", Node: "r1", Prefix: "192.0.2.0/24", Protocol: "bgp",
+	})}
+	kept, rejected := ChecksWithConfigs(items, nil, nil, NodeConfigs{Candidate: map[string]frrconf.Config{"r1": cfg}})
+	if len(rejected) != 0 || len(kept) != 1 {
+		t.Fatalf("aggregate is a local BGP RIB route, not necessarily static/connected: kept=%v rejected=%+v", kept, rejected)
+	}
+}
+
+// Regression test for v1 29 (safe graceful-restart change false-blocked):
+// the planner wrote a desired-effect check that pe1 sees its own aggregate
+// "via bgp". pe1 originates the aggregate (static blackhole + network
+// statement), so its RIB shows the static route, never a BGP one. The policy
+// file does not say which router originates the aggregate; the per-node
+// configs do. The check on pe1 must be rejected; the same check on routers
+// that learn the aggregate must be kept.
+func TestRejectsViaBGPRouteOnAggregateOriginatorFromConfigs(t *testing.T) {
+	pe1 := `frr defaults traditional
+hostname pe1
+!
+interface lo
+ ip address 10.255.0.1/32
+!
+interface eth1
+ ip address 10.0.1.1/30
+!
+interface eth2
+ ip address 10.0.2.1/30
+!
+ip route 192.0.2.0/24 blackhole
+!
+router bgp 65000
+ bgp router-id 10.255.0.1
+ neighbor 10.0.1.2 remote-as 65100
+ address-family ipv4 unicast
+  network 192.0.2.0/24
+ exit-address-family
+!
+router bgp 65000
+ bgp graceful-restart
+`
+	pe2 := `hostname pe2
+!
+router bgp 65000
+ bgp router-id 10.255.0.2
+ neighbor 10.0.3.1 remote-as 65000
+!
+`
+	up1 := `hostname up1
+!
+interface lo
+ ip address 203.0.113.1/24
+!
+router bgp 65200
+ neighbor 10.0.2.1 remote-as 65000
+ address-family ipv4 unicast
+  network 203.0.113.0/24
+ exit-address-family
+!
+`
+	parseAll := func(texts map[string]string) map[string]frrconf.Config {
+		out := map[string]frrconf.Config{}
+		for node, text := range texts {
+			out[node] = frrconf.Parse(text)
+		}
+		return out
+	}
+	gracefulRestartBlock := "router bgp 65000\n bgp graceful-restart\n"
+	pe1Baseline := strings.TrimSuffix(pe1, gracefulRestartBlock)
+	cfgs := NodeConfigs{
+		Baseline:  parseAll(map[string]string{"pe1": pe1Baseline, "pe2": pe2, "up1": up1}),
+		Candidate: parseAll(map[string]string{"pe1": pe1, "pe2": pe2, "up1": up1}),
+	}
+	// The graceful-restart change only appends; the aggregate origination is
+	// identical on baseline and candidate.
+	items := []planner.PlannedCheck{
+		item("on-originator", schema.CheckSpec{Type: "route", Node: "pe1", Prefix: "192.0.2.0/24", Protocol: "bgp"}),
+		item("on-learner-pe2", schema.CheckSpec{Type: "route", Node: "pe2", Prefix: "192.0.2.0/24", Protocol: "bgp"}),
+		item("on-learner-up1", schema.CheckSpec{Type: "route", Node: "up1", Prefix: "192.0.2.0/24", Protocol: "bgp"}),
+	}
+	kept, rej := ChecksWithConfigs(items, corpusOrigins, nil, cfgs)
+	if got := ids(kept); got != "on-learner-pe2,on-learner-up1" {
+		t.Fatalf("kept = %s", got)
+	}
+	if len(rej) != 1 || rej[0].Item.ID != "on-originator" || !strings.Contains(rej[0].Reason, "originates 192.0.2.0/24") {
+		t.Fatalf("rejected = %+v", rej)
+	}
+
+	// A protection check that can never pass on the baseline (the node
+	// originates the prefix there) is rejected too, while the desired-effect
+	// twin on a baseline-only origination is kept: removing the origination
+	// may make it pass after the change.
+	removed := NodeConfigs{
+		Baseline:  parseAll(map[string]string{"pe1": pe1, "pe2": pe2, "up1": up1}),
+		Candidate: parseAll(map[string]string{"pe2": pe2, "up1": up1}),
+	}
+	mixed := []planner.PlannedCheck{
+		item("desired-after-removal", schema.CheckSpec{Type: "route", Node: "pe1", Prefix: "192.0.2.0/24", Protocol: "bgp"}),
+		{ID: "protection-on-baseline", Kind: schema.KindProtection, Description: "x",
+			Check: &schema.CheckSpec{Type: "route", Node: "pe1", Prefix: "192.0.2.0/24", Protocol: "bgp"}},
+	}
+	kept2, rej2 := ChecksWithConfigs(mixed, corpusOrigins, nil, removed)
+	if got := ids(kept2); got != "desired-after-removal" {
+		t.Fatalf("kept2 = %s (rej=%+v)", got, rej2)
+	}
+	if len(rej2) != 1 || !strings.Contains(rej2[0].Reason, "pre-change baseline") {
+		t.Fatalf("rejected2 = %+v", rej2)
 	}
 }

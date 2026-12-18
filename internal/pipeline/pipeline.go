@@ -14,11 +14,13 @@ import (
 
 	"github.com/gokunguru/changetwin/internal/corpus"
 	"github.com/gokunguru/changetwin/internal/filter"
+	"github.com/gokunguru/changetwin/internal/frrconf"
 	"github.com/gokunguru/changetwin/internal/lint"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
 	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
+	"github.com/gokunguru/changetwin/internal/scope"
 )
 
 const validatedSpecFilename = "netdryrun.changetwin.yml"
@@ -31,7 +33,11 @@ const (
 	OutcomeFixedReadyForApproval Outcome = "fixed_ready_for_human_approval"
 	OutcomeEscalateHumanReview   Outcome = "escalate_human_review"
 	OutcomeEscalateNoValidChecks Outcome = "escalate_no_valid_checks"
-	OutcomeInconclusive          Outcome = "inconclusive"
+	// OutcomeEscalateScopeAmbiguity is set by the deterministic scope gate
+	// (internal/scope) after all lab validation and any bounded fixes: the final
+	// config adds a BGP origination not provably inside the authorized scope.
+	OutcomeEscalateScopeAmbiguity Outcome = "escalate_scope_ambiguity"
+	OutcomeInconclusive           Outcome = "inconclusive"
 )
 
 // RunnerClient abstracts Netdryrun CLI operations (satisfied by *netdryrun.Runner).
@@ -110,8 +116,12 @@ type Result struct {
 	NexusCalls             []schema.NexusUsage    `json:"nexus_calls,omitempty"`
 	// StandingMerged counts model-proposed items dropped because a standing policy
 	// check already asserts the same thing.
-	StandingMerged int    `json:"standing_merged,omitempty"`
-	EscalationNote string `json:"escalation_note,omitempty"`
+	StandingMerged int `json:"standing_merged,omitempty"`
+	// ScopeFindings lists new BGP originations in the final candidate configs
+	// that the deterministic scope gate could not prove in scope. Lab evidence
+	// and remediation attempts are retained whether or not they change outcome.
+	ScopeFindings  []scope.Finding `json:"scope_findings,omitempty"`
+	EscalationNote string          `json:"escalation_note,omitempty"`
 }
 
 // Orchestrator runs ChangeTwin end-to-end.
@@ -187,7 +197,37 @@ func mergeStanding(standing, items []planner.PlannedCheck) ([]planner.PlannedChe
 }
 
 // Run executes the complete ChangeTwin workflow and stops safely for human approval or escalation.
+// The scope gate runs last, over the final candidate configs, so it preserves all
+// lab evidence and only overrides an otherwise-approvable outcome.
 func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
+	out, err := o.run(ctx, req)
+	if err != nil {
+		return out, err
+	}
+	baseCfgs := parseConfigsDir(filepath.Join(req.WorkDir, "baseline", "configs"))
+	finalCfgs := parseConfigsDir(filepath.Join(req.WorkDir, "candidate", "configs"))
+	findings := scope.Evaluate(req.Case.Ticket, baseCfgs, finalCfgs)
+	if len(findings) == 0 {
+		return out, nil
+	}
+	out.ScopeFindings = findings
+	for _, f := range findings {
+		out.Intent.Ambiguities = append(out.Intent.Ambiguities, "scope: "+f.Reason)
+	}
+	note := fmt.Sprintf("scope gate on final candidate configs: %d new origination(s) outside the authorized scope (%s)", len(findings), joinScopeNodes(findings))
+	if out.Outcome == OutcomeReadyForApproval || out.Outcome == OutcomeFixedReadyForApproval {
+		out.Outcome = OutcomeEscalateScopeAmbiguity
+		out.Safe = false
+		out.EscalationNote = note + "; lab evidence retained, LLM approval overridden"
+	} else if strings.TrimSpace(out.EscalationNote) == "" {
+		out.EscalationNote = note
+	} else {
+		out.EscalationNote += "; " + note
+	}
+	return out, nil
+}
+
+func (o *Orchestrator) run(ctx context.Context, req Request) (Result, error) {
 	if o == nil || o.planner == nil || o.runner == nil {
 		return Result{}, fmt.Errorf("orchestrator requires non-nil planner and runner")
 	}
@@ -210,6 +250,8 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	if err := corpus.ApplyEdits(candWork, req.Case.Edits); err != nil {
 		return Result{}, fmt.Errorf("apply candidate edits: %w", err)
 	}
+	baseCfgs := parseConfigsDir(filepath.Join(baseWork, "configs"))
+	candCfgs := parseConfigsDir(filepath.Join(candWork, "configs"))
 
 	out := Result{CaseID: req.Case.ID, Ticket: req.Case.Ticket, ChangeDiff: corpus.FormatUnifiedDiff(req.Case.Edits)}
 	plan, err := o.planner.Plan(ctx, o.PlanInputFor(req))
@@ -220,9 +262,13 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return out, fmt.Errorf("plan checks: %w", err)
 	}
+
 	plan.Items, out.StandingMerged = mergeStanding(o.cfg.Standing, plan.Items)
 	var linted []planner.RejectedItem
-	plan.Items, linted = lint.Checks(plan.Items, o.cfg.Origins, req.Case.Edits)
+	plan.Items, linted = lint.ChecksWithConfigs(plan.Items, o.cfg.Origins, req.Case.Edits, lint.NodeConfigs{
+		Baseline:  baseCfgs,
+		Candidate: candCfgs,
+	})
 	plan.Rejected = append(plan.Rejected, linted...)
 
 	out.Intent = plan.Intent
@@ -805,6 +851,14 @@ func FormatReportMarkdown(res Result) string {
 		}
 	}
 
+	if len(res.ScopeFindings) > 0 {
+		b.WriteString("\n## Deterministic Scope Gate (fired)\n")
+		b.WriteString("New BGP originations in the final candidate configs that the gate could not prove inside the network's authorized scope. Lab evidence is retained; an otherwise-approvable outcome is overridden for human review:\n")
+		for _, f := range res.ScopeFindings {
+			fmt.Fprintf(&b, "- **`%s` starts originating `%s`**: %s\n", f.Node, f.Prefix, f.Reason)
+		}
+	}
+
 	b.WriteString("\n## Baseline Test-the-Tests Audit\n")
 	for _, a := range res.BaselineAudits {
 		status := "REJECTED"
@@ -848,6 +902,40 @@ func FormatReportMarkdown(res Result) string {
 	}
 	b.WriteString("\n> **Human approval gate**: ChangeTwin never modifies production. Review and deploy manually if approved.\n")
 	return b.String()
+}
+
+// parseConfigsDir parses every FRR router config (<node>.conf) under dir into
+// a per-node map. Non-router files (vtysh.conf, daemons) are skipped.
+func parseConfigsDir(dir string) map[string]frrconf.Config {
+	out := map[string]frrconf.Config{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".conf") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		cfg := frrconf.Parse(string(data))
+		if !cfg.IsRouterConfig() {
+			continue
+		}
+		out[strings.TrimSuffix(e.Name(), ".conf")] = cfg
+	}
+	return out
+}
+
+// joinScopeNodes renders "<node> <prefix>" pairs for escalation notes.
+func joinScopeNodes(findings []scope.Finding) string {
+	parts := make([]string, 0, len(findings))
+	for _, f := range findings {
+		parts = append(parts, f.Node+" "+f.Prefix)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func readRelevantConfigs(workDir string, edits []corpus.Edit, hints []string) map[string]string {
