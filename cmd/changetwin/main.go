@@ -16,6 +16,7 @@ import (
 	"github.com/gokunguru/changetwin/internal/nexus"
 	"github.com/gokunguru/changetwin/internal/pipeline"
 	"github.com/gokunguru/changetwin/internal/planner"
+	"github.com/gokunguru/changetwin/internal/policy"
 	"github.com/gokunguru/changetwin/internal/schema"
 )
 
@@ -110,6 +111,8 @@ func runCase(args []string) {
 	planFile := fs.String("plan", "", "Optional static plan JSON file (runs offline without Nexus API)")
 	htmlOut := fs.String("html", "", "Optional path for a self-contained HTML human-review card")
 	jsonOut := fs.Bool("json", false, "Emit full JSON result instead of Markdown report")
+	policyPath := fs.String("policy", "", "Optional standing-policy JSON (neighbor roles) compiled into protection checks for every change")
+	ensemble := fs.String("ensemble", "", "Comma-separated Nexus models queried in parallel and merged (e.g. auto,glm-latest,kimi-latest); first is primary")
 	_ = fs.Parse(args)
 
 	if strings.TrimSpace(*baseDir) == "" || strings.TrimSpace(*casePath) == "" {
@@ -128,7 +131,12 @@ func runCase(args []string) {
 		os.Exit(1)
 	}
 
-	pl, err := buildPlanner(*planFile)
+	pl, err := buildPlanner(*planFile, *ensemble)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	standing, err := loadStanding(*policyPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
@@ -141,6 +149,7 @@ func runCase(args []string) {
 			StrictTestTheTests: !*rawMode,
 			BatchBaseline:      true,
 			MaxFixAttempts:     *maxFix,
+			Standing:           standing,
 		},
 	)
 
@@ -194,6 +203,9 @@ func runBenchmark(args []string) {
 	maxFix := fs.Int("max-fix", 0, "Maximum bounded config-fix attempts (0-2)")
 	plansDir := fs.String("plans-dir", "", "Optional directory of offline plan JSON files (zero-LLM lab validation)")
 	resume := fs.Bool("resume", false, "Skip case IDs already recorded in --out")
+	policyPath := fs.String("policy", "", "Optional standing-policy JSON (neighbor roles) compiled into protection checks for every change")
+	ensemble := fs.String("ensemble", "", "Comma-separated Nexus models queried in parallel and merged (e.g. auto,glm-latest,kimi-latest); first is primary")
+	prefetch := fs.Int("prefetch", 0, "Plan up to N upcoming cases on Nexus in parallel while the lab runs the current case (0 = off)")
 	_ = fs.Parse(args)
 
 	if strings.TrimSpace(*baseDir) == "" || strings.TrimSpace(*casesPath) == "" {
@@ -221,10 +233,20 @@ func runBenchmark(args []string) {
 		}
 	}
 
-	pl, err := buildPlanner(*plansDir)
+	pl, err := buildPlanner(*plansDir, *ensemble)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
+	}
+	standing, err := loadStanding(*policyPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	var pre *pipeline.PrefetchPlanner
+	if *prefetch > 0 {
+		pre = pipeline.NewPrefetchPlanner(pl)
+		pl = pre
 	}
 
 	orch := pipeline.New(
@@ -234,8 +256,13 @@ func runBenchmark(args []string) {
 			StrictTestTheTests: !*rawMode,
 			BatchBaseline:      true,
 			MaxFixAttempts:     *maxFix,
+			Standing:           standing,
 		},
 	)
+	var prefetchFn func(pipeline.Request)
+	if pre != nil {
+		prefetchFn = func(req pipeline.Request) { pre.Prefetch(context.Background(), orch.PlanInputFor(req)) }
+	}
 
 	records, summary, err := benchmark.Run(context.Background(), orch, cases, benchmark.Options{
 		BaseDir:         *baseDir,
@@ -245,6 +272,8 @@ func runBenchmark(args []string) {
 		Resume:          *resume,
 		OutJSONL:        *outPath,
 		Progress:        os.Stderr,
+		Prefetch:        prefetchFn,
+		PrefetchDepth:   *prefetch,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "benchmark failed: %v\n", err)
@@ -261,7 +290,7 @@ func runBenchmark(args []string) {
 	fmt.Print(benchmark.FormatScorecardMarkdown(modeTitle, summary, records))
 }
 
-func buildPlanner(planPath string) (pipeline.PlannerClient, error) {
+func buildPlanner(planPath, ensemble string) (pipeline.PlannerClient, error) {
 	if strings.TrimSpace(planPath) != "" {
 		return planner.NewStaticPlanner(planPath, "topology.clab.yml", 180), nil
 	}
@@ -269,7 +298,35 @@ func buildPlanner(planPath string) (pipeline.PlannerClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nexus config error: %w", err)
 	}
-	return planner.New(nexus.NewClient(cfg)), nil
+	client := nexus.NewClient(cfg)
+	var models []string
+	for _, m := range strings.Split(ensemble, ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			models = append(models, m)
+		}
+	}
+	if len(models) <= 1 {
+		if len(models) == 1 {
+			client = client.WithModel(models[0])
+		}
+		return planner.New(client), nil
+	}
+	members := make([]planner.EnsembleMember, len(models))
+	for i, m := range models {
+		members[i] = planner.EnsembleMember{Label: m, Planner: planner.New(client.WithModel(m))}
+	}
+	return planner.NewEnsemble(members...), nil
+}
+
+func loadStanding(path string) ([]planner.PlannedCheck, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, nil
+	}
+	topo, err := policy.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	return policy.Compile(topo), nil
 }
 
 func loadSingleCase(raw []byte, caseID string) (corpus.Case, error) {

@@ -87,6 +87,10 @@ type Options struct {
 	Resume          bool
 	OutJSONL        string
 	Progress        io.Writer
+	// Prefetch, when set, is called for up to PrefetchDepth upcoming cases before each
+	// lab run so their Nexus planning overlaps the current lab execution.
+	Prefetch      func(req pipeline.Request)
+	PrefetchDepth int
 }
 
 // LoadCases reads a JSON array of frozen CaseItem benchmarks.
@@ -166,8 +170,32 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 		selected = append(selected, c)
 	}
 
+	reqFor := func(c CaseItem) pipeline.Request {
+		return pipeline.Request{
+			BaseDir:         opts.BaseDir,
+			WorkDir:         filepath.Join(opts.WorkRoot, c.ID),
+			TopologySummary: opts.TopologySummary,
+			Case: corpus.Case{
+				ID:       c.ID,
+				Ticket:   c.Ticket,
+				Expected: c.Expected,
+				Edits:    c.Edits,
+			},
+		}
+	}
+
 	records := make([]CaseRecord, 0, len(selected))
 	for idx, c := range selected {
+		if opts.Prefetch != nil && opts.PrefetchDepth > 0 {
+			queued := 0
+			for j := idx; j < len(selected) && queued < opts.PrefetchDepth; j++ {
+				if _, done := existing[selected[j].ID]; done {
+					continue
+				}
+				opts.Prefetch(reqFor(selected[j]))
+				queued++
+			}
+		}
 		if prev, ok := existing[c.ID]; ok {
 			if opts.Progress != nil {
 				fmt.Fprintf(opts.Progress, "[%d/%d] %s (resumed: %s)\n", idx+1, len(selected), c.ID, prev.Predicted)
@@ -180,17 +208,7 @@ func Run(ctx context.Context, runner PipelineRunner, cases []CaseItem, opts Opti
 			fmt.Fprintf(opts.Progress, "[%d/%d] running %s...\n", idx+1, len(selected), c.ID)
 		}
 		start := time.Now()
-		res, err := runner.Run(ctx, pipeline.Request{
-			BaseDir:         opts.BaseDir,
-			WorkDir:         filepath.Join(opts.WorkRoot, c.ID),
-			TopologySummary: opts.TopologySummary,
-			Case: corpus.Case{
-				ID:       c.ID,
-				Ticket:   c.Ticket,
-				Expected: c.Expected,
-				Edits:    c.Edits,
-			},
-		})
+		res, err := runner.Run(ctx, reqFor(c))
 		dur := time.Since(start).Seconds()
 		if nexus.IsRateLimit(err) {
 			return records, Summarize(records), fmt.Errorf("case %s paused by Fireworks rate limit: %w", c.ID, err)

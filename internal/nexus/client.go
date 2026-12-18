@@ -43,7 +43,14 @@ type Config struct {
 	BaseURL string
 	Model   string
 	Timeout time.Duration
+	// MaxTokens caps one completion so a runaway generation fails fast instead of
+	// burning the provider's maximum (0 = DefaultMaxTokens).
+	MaxTokens int
 }
+
+// DefaultMaxTokens bounds one completion. Complete plans observed on the corpus use
+// 5k-25k completion tokens; a few first-pass generations ran to 65,536 without valid JSON.
+const DefaultMaxTokens = 32768
 
 // ConfigFromEnv loads Nexus settings from environment variables.
 func ConfigFromEnv() (Config, error) {
@@ -67,11 +74,20 @@ func ConfigFromEnv() (Config, error) {
 		}
 		timeout = time.Duration(secs) * time.Second
 	}
+	maxTokens := DefaultMaxTokens
+	if v := strings.TrimSpace(os.Getenv("FIREWORKS_MAX_TOKENS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return Config{}, fmt.Errorf("invalid FIREWORKS_MAX_TOKENS %q", v)
+		}
+		maxTokens = n
+	}
 	return Config{
-		APIKey:  key,
-		BaseURL: strings.TrimRight(baseURL, "/"),
-		Model:   model,
-		Timeout: timeout,
+		APIKey:    key,
+		BaseURL:   strings.TrimRight(baseURL, "/"),
+		Model:     model,
+		Timeout:   timeout,
+		MaxTokens: maxTokens,
 	}, nil
 }
 
@@ -106,6 +122,7 @@ type chatRequest struct {
 	Model       string    `json:"model"`
 	Messages    []Message `json:"messages"`
 	Temperature float64   `json:"temperature"`
+	MaxTokens   int       `json:"max_tokens,omitempty"`
 }
 
 type chatResponse struct {
@@ -127,6 +144,24 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
+func (c *Client) maxTokens() int {
+	if c.cfg.MaxTokens > 0 {
+		return c.cfg.MaxTokens
+	}
+	return DefaultMaxTokens
+}
+
+// Model returns the model identifier requested from Fireworks.
+func (c *Client) Model() string { return c.cfg.Model }
+
+// WithModel returns a client sharing this configuration but requesting another model,
+// so several Nexus models can be queried in parallel.
+func (c *Client) WithModel(model string) *Client {
+	cfg := c.cfg
+	cfg.Model = model
+	return &Client{cfg: cfg, http: c.http}
+}
+
 // Complete sends a prompt and returns the assistant message content.
 func (c *Client) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	content, _, err := c.CompleteWithUsage(ctx, systemPrompt, userPrompt)
@@ -143,6 +178,7 @@ func (c *Client) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt
 			{Role: "user", Content: userPrompt},
 		},
 		Temperature: 0,
+		MaxTokens:   c.maxTokens(),
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

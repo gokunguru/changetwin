@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -133,10 +134,9 @@ func TestCompleteTimeout(t *testing.T) {
 }
 
 func TestCompleteRetriesOnceAfterTimeout(t *testing.T) {
-	calls := 0
+	var calls int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if calls == 1 {
+		if atomic.AddInt32(&calls, 1) == 1 {
 			select {
 			case <-r.Context().Done():
 			case <-time.After(250 * time.Millisecond):
@@ -148,7 +148,50 @@ func TestCompleteRetriesOnceAfterTimeout(t *testing.T) {
 	defer server.Close()
 	client := NewClient(Config{BaseURL: server.URL, Model: "auto", Timeout: 50 * time.Millisecond})
 	out, err := client.Complete(context.Background(), "", "")
-	if err != nil || out != "ok" || calls != 2 {
+	if err != nil || out != "ok" || atomic.LoadInt32(&calls) != 2 {
 		t.Fatalf("want success on retry, got out=%q err=%v calls=%d", out, err, calls)
+	}
+}
+
+func TestCompleteSendsMaxTokensAndWithModel(t *testing.T) {
+	var got []chatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		got = append(got, req)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"m","choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer server.Close()
+
+	base := NewClient(Config{APIKey: "k", BaseURL: server.URL, Model: "auto"})
+	if _, err := base.Complete(context.Background(), "s", "u"); err != nil {
+		t.Fatal(err)
+	}
+	other := base.WithModel("glm-latest")
+	if _, err := other.Complete(context.Background(), "s", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Model != "auto" || got[1].Model != "glm-latest" {
+		t.Fatalf("unexpected models: %+v", got)
+	}
+	if got[0].MaxTokens != DefaultMaxTokens || got[1].MaxTokens != DefaultMaxTokens {
+		t.Fatalf("max_tokens not sent: %+v", got)
+	}
+	if base.Model() != "auto" {
+		t.Fatalf("WithModel must not mutate the original client")
+	}
+}
+
+func TestConfigFromEnvMaxTokens(t *testing.T) {
+	t.Setenv("FIREWORKS_API_KEY", "k")
+	t.Setenv("FIREWORKS_MAX_TOKENS", "1000")
+	cfg, err := ConfigFromEnv()
+	if err != nil || cfg.MaxTokens != 1000 {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+	t.Setenv("FIREWORKS_MAX_TOKENS", "zero")
+	if _, err := ConfigFromEnv(); err == nil {
+		t.Fatal("expected error for invalid FIREWORKS_MAX_TOKENS")
 	}
 }

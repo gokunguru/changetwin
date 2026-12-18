@@ -1,5 +1,7 @@
 # ChangeTwin
 
+[![CI](https://github.com/gokunguru/changetwin/actions/workflows/ci.yml/badge.svg)](https://github.com/gokunguru/changetwin/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **ChangeTwin** translates a network change ticket, configuration diff, and compact topology summary into executable pre-production validation checks, filters weak or noisy checks deterministically against the pre-change baseline (*"test the tests"*), and executes the surviving suite inside a disposable FRR/containerlab lab via [Netdryrun](https://github.com/netdryrun/Netdryrun).
 
 > *Netdryrun checks what you ask it to check. ChangeTwin writes, from the ticket and diff, what to ask—and proves every check tests something real before trusting it.*
@@ -41,6 +43,10 @@ ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in rea
 ---
 
 ## Demo: case 30 caught and fixed (real `./scripts/demo.sh` output)
+
+![ChangeTwin demo: case 06 approved, case 30 caught and fixed](docs/demo.svg)
+
+*This is a real terminal recording of `./scripts/demo.sh` ([asciicast](docs/demo.cast)). The minutes spent deploying the containerlab labs are compressed.*
 
 The ticket asks to switch peer1's inbound route-map on pe2. The diff actually installs a permit-all policy. ChangeTwin proves its guard on the baseline, catches the leak, and repairs the config without touching the validated checks:
 

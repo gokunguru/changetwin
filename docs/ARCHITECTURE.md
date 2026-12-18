@@ -40,6 +40,24 @@ flowchart TD
 
 The model never receives the corpus ground-truth `expected` label. Descriptive case slugs are replaced by opaque ticket IDs before planning. The planner receives only the ticket, compact edits, and topology summary; remediation receives only relevant node configurations and localized failures.
 
+## Standing Policy, Nexus Ensemble and Plan Prefetch
+
+Three optional inputs extend the planner side. None of them changes the deterministic gates:
+
+- **Standing policy (`--policy benchmarks/corpus_policy.json`, `internal/policy`).** The network owner describes each BGP neighbor once: its role (customer, upstream, peer or iBGP), the session, the prefixes it originates, and a host that answers ping. `policy.Compile` turns this into generic valley-free (Gao-Rexford) protection checks:
+  - every session is established;
+  - customer routes and our aggregates reach every upstream and peer;
+  - customers receive every upstream and peer route and the default;
+  - customers reach every upstream and peer host;
+  - nothing learned from one upstream or peer, including the default, reaches another;
+  - infrastructure subnets and loopbacks never leave the AS.
+
+  These checks come first in every plan, and model items that assert the same thing are merged into them. They still go through the baseline filter. A ticket cannot remove them: a change that breaks standing policy needs a human policy exception.
+- **Parallel Nexus ensemble (`--ensemble auto,glm-latest,kimi-latest`, `planner.Ensemble`).** The same opaque inputs go to several Fireworks Nexus models at once. Their valid items are merged by assertion signature (wording, ids and hold times are ignored), and the merged scenarios are capped at 4 because each one costs a lab deployment. The primary model supplies the intent and every config fix. A failing member does not fail the plan. More candidates cannot weaken anything: each one still has to pass the schema gate and the baseline filter.
+- **Plan prefetch (`--prefetch N`, `pipeline.PrefetchPlanner`).** The lab is a serialized resource, but Nexus is not. While the lab runs case *i*, the planner is already working on cases *i+1…i+N* with the exact `PlanInput` the pipeline would send. Each prefetched plan is used at most once.
+
+Planner robustness: every completion is capped by `max_tokens` (default 32,768, `FIREWORKS_MAX_TOKENS`). An empty, truncated or invalid JSON answer gets exactly one retry, which receives the parse error and nothing else.
+
 ## “Test the Tests” Truth Table
 
 Each candidate is classified by the model as a `protection` or `desired_effect`, but the decision to retain it is deterministic. Netdryrun exit codes are `0` pass, `1` fail, `2` not tested, and `3` inconclusive.

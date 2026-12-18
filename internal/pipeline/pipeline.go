@@ -55,6 +55,10 @@ type Config struct {
 	BatchBaseline      bool // Evaluate all validated steady-state baseline checks in one lab deploy.
 	MaxFixAttempts     int  // Bounded remediation loop (clamped to [0, 2]).
 	Timeout            int  // Netdryrun lab timeout in seconds.
+	// Standing are protection checks compiled from the network's standing policy
+	// (internal/policy). They are added to every plan, go through the same baseline
+	// filter, and cannot be dropped by the model.
+	Standing []planner.PlannedCheck
 }
 
 // Request supplies inputs and workspace directories for one change validation run.
@@ -99,7 +103,10 @@ type Result struct {
 	DifferentialGuards     []string               `json:"differential_guards,omitempty"`
 	GuardNote              string                 `json:"guard_note,omitempty"`
 	NexusCalls             []schema.NexusUsage    `json:"nexus_calls,omitempty"`
-	EscalationNote         string                 `json:"escalation_note,omitempty"`
+	// StandingMerged counts model-proposed items dropped because a standing policy
+	// check already asserts the same thing.
+	StandingMerged int    `json:"standing_merged,omitempty"`
+	EscalationNote string `json:"escalation_note,omitempty"`
 }
 
 // Orchestrator runs ChangeTwin end-to-end.
@@ -127,6 +134,53 @@ func New(p PlannerClient, r RunnerClient, cfg Config) *Orchestrator {
 	}
 }
 
+// PlanInputFor builds the exact planner input Run uses for req, so plans can be
+// computed ahead of time (see PrefetchPlanner) without changing what the model sees.
+func (o *Orchestrator) PlanInputFor(req Request) planner.PlanInput {
+	labFile := strings.TrimSpace(req.LabFile)
+	if labFile == "" {
+		labFile = "topology.clab.yml"
+	}
+	return planner.PlanInput{
+		LabFile:         labFile,
+		Timeout:         o.cfg.Timeout,
+		TicketID:        opaqueTicketID(req.Case.ID),
+		Ticket:          req.Case.Ticket,
+		TopologySummary: req.TopologySummary,
+		Diff:            corpus.FormatDiff(req.Case.Edits),
+	}
+}
+
+// mergeStanding puts standing policy checks first and drops model items that assert
+// exactly the same thing (same signature, any wording or id).
+func mergeStanding(standing, items []planner.PlannedCheck) ([]planner.PlannedCheck, int) {
+	if len(standing) == 0 {
+		return items, 0
+	}
+	seen := make(map[string]int, len(standing))
+	ids := make(map[string]bool, len(standing))
+	merged := make([]planner.PlannedCheck, 0, len(standing)+len(items))
+	for _, s := range standing {
+		seen[planner.ItemSignature(s)] = len(merged)
+		ids[s.ID] = true
+		merged = append(merged, s)
+	}
+	dropped := 0
+	for _, it := range items {
+		if at, dup := seen[planner.ItemSignature(it)]; dup {
+			planner.KeepStrongerHold(&merged[at], it)
+			dropped++
+			continue
+		}
+		for ids[it.ID] {
+			it.ID = "model-" + it.ID
+		}
+		ids[it.ID] = true
+		merged = append(merged, it)
+	}
+	return merged, dropped
+}
+
 // Run executes the complete ChangeTwin workflow and stops safely for human approval or escalation.
 func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 	if o == nil || o.planner == nil || o.runner == nil {
@@ -152,22 +206,16 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("apply candidate edits: %w", err)
 	}
 
-	diffText := corpus.FormatDiff(req.Case.Edits)
 	out := Result{CaseID: req.Case.ID, Ticket: req.Case.Ticket}
-	plan, err := o.planner.Plan(ctx, planner.PlanInput{
-		LabFile:         labFile,
-		Timeout:         o.cfg.Timeout,
-		TicketID:        opaqueTicketID(req.Case.ID),
-		Ticket:          req.Case.Ticket,
-		TopologySummary: req.TopologySummary,
-		Diff:            diffText,
-	})
+	plan, err := o.planner.Plan(ctx, o.PlanInputFor(req))
 	if plan.Usage != nil {
 		out.NexusCalls = append(out.NexusCalls, *plan.Usage)
 	}
+	out.NexusCalls = append(out.NexusCalls, plan.ExtraUsage...)
 	if err != nil {
 		return out, fmt.Errorf("plan checks: %w", err)
 	}
+	plan.Items, out.StandingMerged = mergeStanding(o.cfg.Standing, plan.Items)
 
 	out.Intent = plan.Intent
 	schemaRejected := make([]BaselineAudit, 0, len(plan.Rejected))

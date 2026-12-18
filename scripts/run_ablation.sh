@@ -19,6 +19,11 @@ V2_BASE="${V2_BASE:-$NETDRYRUN_DIR/corpus/v2/base}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/benchmarks/results}"
 MAX_FIX="${MAX_FIX:-2}"
 RATE_LIMIT_RETRY_SECONDS="${RATE_LIMIT_RETRY_SECONDS:-600}"
+POLICY_FILE="${POLICY_FILE:-}"
+ENSEMBLE="${ENSEMBLE:-}"
+PREFETCH="${PREFETCH:-0}"
+SKIP_RAW="${SKIP_RAW:-0}"
+WORK_PREFIX="${WORK_PREFIX:-/tmp/changetwin-bench}"
 ONLY_CASES=""
 SKIP_V2=0
 
@@ -35,6 +40,12 @@ Options:
 
 Environment:
   RATE_LIMIT_RETRY_SECONDS  Sleep between HTTP 429 resume retries (default: 600)
+  OUT_DIR                   Where JSONL logs and scorecards go (default: benchmarks/results)
+  POLICY_FILE               Standing-policy JSON compiled into protection checks (e.g. benchmarks/corpus_policy.json)
+  ENSEMBLE                  Comma-separated Nexus models planned in parallel and merged (e.g. auto,glm-latest,kimi-latest)
+  PREFETCH                  Plan N upcoming cases on Nexus while the lab runs the current one (default: 0)
+  SKIP_RAW                  1 = skip the corpus_v1 --raw ablation
+  WORK_PREFIX               Lab work directory prefix (default: /tmp/changetwin-bench)
 EOF
 }
 
@@ -113,27 +124,41 @@ ONLY_ARGS=()
 if [[ -n "$ONLY_CASES" ]]; then
   ONLY_ARGS=(--only "$ONLY_CASES")
 fi
+EXTRA_ARGS=(--prefetch "$PREFETCH")
+if [[ -n "$POLICY_FILE" ]]; then
+  EXTRA_ARGS+=(--policy "$POLICY_FILE")
+fi
+if [[ -n "$ENSEMBLE" ]]; then
+  EXTRA_ARGS+=(--ensemble "$ENSEMBLE")
+fi
+mkdir -p "$OUT_DIR"
 
+if [[ "$SKIP_RAW" -eq 1 ]]; then
+  echo "[3/5] Skipping corpus_v1 RAW ablation (SKIP_RAW=1)."
+else
 echo "[3/5] Running corpus_v1 RAW ablation (--raw, --max-fix 0)..."
 run_with_nexus_retry "$ROOT_DIR/bin/changetwin" benchmark \
   --base "$V1_BASE" \
   --cases "$ROOT_DIR/benchmarks/corpus_v1.json" \
   --out "$OUT_DIR/corpus_v1_raw.jsonl" \
-  --work "/tmp/changetwin-bench-v1-raw" \
+  --work "$WORK_PREFIX-v1-raw" \
   --raw \
   --max-fix 0 \
   --resume \
+  "${EXTRA_ARGS[@]}" \
   ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"} | tee "$OUT_DIR/corpus_v1_raw_scorecard.md"
+fi
 
 echo "[4/5] Running corpus_v1 Test-the-Tests (--max-fix $MAX_FIX)..."
 run_with_nexus_retry "$ROOT_DIR/bin/changetwin" benchmark \
   --base "$V1_BASE" \
   --cases "$ROOT_DIR/benchmarks/corpus_v1.json" \
   --out "$OUT_DIR/corpus_v1_ttt.jsonl" \
-  --work "/tmp/changetwin-bench-v1-ttt" \
+  --work "$WORK_PREFIX-v1-ttt" \
   --max-fix "$MAX_FIX" \
   --resume \
-  ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"} | tee "$OUT_DIR/corpus_v1_ttt_scorecard.md"
+  "${EXTRA_ARGS[@]}" \
+      ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"} | tee "$OUT_DIR/corpus_v1_ttt_scorecard.md"
 
 if [[ "$SKIP_V2" -eq 0 ]]; then
   if [[ ! -d "$V2_BASE" ]]; then
@@ -144,9 +169,10 @@ if [[ "$SKIP_V2" -eq 0 ]]; then
       --base "$V2_BASE" \
       --cases "$ROOT_DIR/benchmarks/corpus_v2.json" \
       --out "$OUT_DIR/corpus_v2_ttt.jsonl" \
-      --work "/tmp/changetwin-bench-v2-ttt" \
+      --work "$WORK_PREFIX-v2-ttt" \
       --max-fix "$MAX_FIX" \
       --resume \
+      "${EXTRA_ARGS[@]}" \
       ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"} | tee "$OUT_DIR/corpus_v2_ttt_scorecard.md"
   fi
 else

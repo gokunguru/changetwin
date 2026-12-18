@@ -55,6 +55,9 @@ type Plan struct {
 	Intent  schema.Intent      `json:"intent"`
 	Items   []PlannedCheck     `json:"items"`
 	Usage   *schema.NexusUsage `json:"usage,omitempty"`
+	// ExtraUsage records additional Nexus calls spent on this plan (a retry after
+	// empty/invalid output, or the other members of a parallel ensemble).
+	ExtraUsage []schema.NexusUsage `json:"extra_usage,omitempty"`
 	// Rejected lists model items dropped by deterministic schema validation before any lab run.
 	Rejected []RejectedItem `json:"rejected,omitempty"`
 }
@@ -176,19 +179,48 @@ func (p *Planner) Plan(ctx context.Context, in PlanInput) (Plan, error) {
 	userPrompt := buildPlanPrompt(in)
 	raw, usage, err := p.complete(ctx, plannerSystemPrompt, userPrompt)
 	if err != nil {
-		return Plan{}, fmt.Errorf("planner completion: %w", err)
+		return Plan{Usage: usage}, fmt.Errorf("planner completion: %w", err)
 	}
 	plan, err := ParsePlanOutput(raw, labFile, timeout)
-	if err != nil {
-		return Plan{Usage: usage}, err
+	if err == nil {
+		plan.Usage = usage
+		return plan, nil
+	}
+
+	// One retry for an empty, truncated or unparseable answer. The retry carries the
+	// same inputs; it never sees the evaluation labels.
+	retryPrompt := userPrompt + "\n\nYOUR PREVIOUS ANSWER WAS EMPTY, TRUNCATED OR NOT VALID JSON (" + truncateReason(err) + "). Return ONLY the complete JSON object, keep it compact, no prose."
+	raw2, usage2, err2 := p.complete(ctx, plannerSystemPrompt, retryPrompt)
+	var extra []schema.NexusUsage
+	if usage2 != nil {
+		extra = append(extra, *usage2)
+	}
+	if err2 != nil {
+		return Plan{Usage: usage, ExtraUsage: extra}, fmt.Errorf("planner retry after %v: %w", err, err2)
+	}
+	plan, err2 = ParsePlanOutput(raw2, labFile, timeout)
+	if err2 != nil {
+		return Plan{Usage: usage, ExtraUsage: extra}, fmt.Errorf("planner output invalid twice: %v; retry: %w", err, err2)
 	}
 	plan.Usage = usage
+	plan.ExtraUsage = extra
 	return plan, nil
+}
+
+func truncateReason(err error) string {
+	msg := err.Error()
+	if len(msg) > 160 {
+		msg = msg[:160] + "..."
+	}
+	return msg
 }
 
 func (p *Planner) complete(ctx context.Context, systemPrompt, userPrompt string) (string, *schema.NexusUsage, error) {
 	if client, ok := p.client.(UsageCompleter); ok {
 		raw, usage, err := client.CompleteWithUsage(ctx, systemPrompt, userPrompt)
+		if err != nil && usage == (schema.NexusUsage{}) {
+			return raw, nil, err
+		}
 		return raw, &usage, err
 	}
 	raw, err := p.client.Complete(ctx, systemPrompt, userPrompt)
