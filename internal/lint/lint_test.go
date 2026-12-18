@@ -84,3 +84,34 @@ func TestScenarioChecksAreLintedButInjectedPathsAreNot(t *testing.T) {
 		t.Fatalf("kept=%s rejected=%+v", ids(kept), rej)
 	}
 }
+
+// Regression tests for false rejections found in review.
+func TestLintNeverRejectsChecksThatCanPass(t *testing.T) {
+	inj := &schema.InjectRoutesSpec{Node: "peer1", Prefixes: []string{"198.51.100.0/25"}, ASPath: []int{65300}}
+	items := []planner.PlannedCheck{
+		// a more specific prefix may have another origin
+		item("specific", schema.CheckSpec{Type: "bgp_route", Node: "peer1", Prefix: "10.100.0.0/25", ASPath: "65000 64999"}),
+		// aggregate with an AS_SET
+		item("asset", schema.CheckSpec{Type: "bgp_route", Node: "up1", Prefix: "192.0.2.0/24", ASPath: "65000 {65100,65101}"}),
+		// OSPF network line does not make ce1 a BGP originator
+		item("ospf", schema.CheckSpec{Type: "route", Node: "ce1", Prefix: "10.100.9.0/24", Protocol: "bgp"}),
+		// the change removes ce1's own network statement
+		item("removed", schema.CheckSpec{Type: "route", Node: "ce1", Prefix: "10.100.0.0/24", Protocol: "bgp"}),
+	}
+	edits := []corpus.Edit{
+		{Node: "ce1", Append: "router ospf\n network 10.100.9.0/24 area 0"},
+		{Node: "ce1", Replace: "  network 10.100.0.0/24\n", With: ""},
+	}
+	kept, rej := Checks(items, corpusOrigins, edits)
+	if len(rej) != 0 || len(kept) != len(items) {
+		t.Fatalf("unexpected rejections: %+v", rej)
+	}
+	// an injection scenario only exempts the prefixes it injects
+	scen := planner.PlannedCheck{ID: "s", Kind: schema.KindProtection, Scenario: &schema.ScenarioSpec{
+		Name: "inj", InjectRoutes: inj,
+		Checks: []schema.CheckSpec{{Type: "bgp_route", Name: "u", Node: "peer1", Prefix: "10.100.0.0/24", ASPath: "65000"}},
+	}}
+	if _, rej := Checks([]planner.PlannedCheck{scen}, corpusOrigins, nil); len(rej) != 1 {
+		t.Fatalf("unrelated impossible check inside an injection scenario was kept")
+	}
+}

@@ -46,9 +46,8 @@ func Checks(items []planner.PlannedCheck, origins []Origin, edits []corpus.Edit)
 			reason = checkError(*item.Check, origins, self, false)
 		}
 		if reason == "" && item.Scenario != nil {
-			injects := item.Scenario.InjectRoutes != nil
 			for _, c := range item.Scenario.Checks {
-				if reason = checkError(c, origins, self, injects); reason != "" {
+				if reason = checkError(c, origins, self, injectedBy(item.Scenario.InjectRoutes, c.Prefix)); reason != "" {
 					reason = fmt.Sprintf("scenario check %q: %s", c.Name, reason)
 					break
 				}
@@ -76,13 +75,67 @@ func selfOriginated(origins []Origin, edits []corpus.Edit) map[nodePrefix]bool {
 		}
 	}
 	for _, e := range edits {
-		for _, m := range networkLine.FindAllStringSubmatch(e.With+"\n"+e.Append, -1) {
-			if p, err := netip.ParsePrefix(m[1]); err == nil {
-				out[nodePrefix{e.Node, p.Masked()}] = true
+		// A network statement the change removes no longer marks an originator.
+		added := bgpNetworks(e.With + "\n" + e.Append)
+		for p := range bgpNetworks(e.Replace) {
+			if !added[p] {
+				delete(out, nodePrefix{e.Node, p})
 			}
+		}
+		for p := range added {
+			out[nodePrefix{e.Node, p}] = true
 		}
 	}
 	return out
+}
+
+// bgpNetworks returns the prefixes of plain "network P" lines that belong to BGP:
+// inside a "router bgp" block, or in a fragment with no router header at all.
+// Lines under another router (e.g. OSPF "network P area X"), "network P route-map"
+// (which a route-map may deny) and "network P backdoor" are ignored.
+func bgpNetworks(text string) map[netip.Prefix]bool {
+	out := map[netip.Prefix]bool{}
+	inBGP := !strings.Contains(text, "router ")
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(line, "router ") {
+			inBGP = strings.HasPrefix(line, "router bgp")
+			continue
+		}
+		if !inBGP {
+			continue
+		}
+		f := strings.Fields(trimmed)
+		if len(f) != 2 || f[0] != "network" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(f[1]); err == nil {
+			out[p.Masked()] = true
+		}
+	}
+	return out
+}
+
+// injectedBy reports whether a scenario's injected routes may include prefix, so a
+// check on it carries the scenario's own AS path. The count form generates prefixes
+// from a base, so it covers every check of the scenario.
+func injectedBy(inj *schema.InjectRoutesSpec, prefix string) bool {
+	if inj == nil {
+		return false
+	}
+	if len(inj.Prefixes) == 0 {
+		return true
+	}
+	p, err := netip.ParsePrefix(strings.TrimSpace(prefix))
+	if err != nil {
+		return true
+	}
+	for _, raw := range inj.Prefixes {
+		if q, err := netip.ParsePrefix(raw); err == nil && q.Overlaps(p) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkError(c schema.CheckSpec, origins []Origin, self map[nodePrefix]bool, injected bool) string {
@@ -101,9 +154,11 @@ func checkError(c schema.CheckSpec, origins []Origin, self map[nodePrefix]bool, 
 		if !ok || o.ASN == 0 || o.Node == c.Node {
 			return ""
 		}
+		if strings.ContainsAny(c.ASPath, "{}()[],") {
+			return "" // AS_SET or confederation segments: not a plain sequence
+		}
 		fields := strings.Fields(c.ASPath)
-		last := strings.Trim(fields[len(fields)-1], "{}()[],")
-		if last != strconv.Itoa(o.ASN) {
+		if fields[len(fields)-1] != strconv.Itoa(o.ASN) {
 			return fmt.Sprintf("as_path %q at %s can never match: %s is originated by AS%d, and the origin AS is always the last AS of the path", c.ASPath, c.Node, prefix, o.ASN)
 		}
 	case "route":
@@ -117,15 +172,19 @@ func checkError(c schema.CheckSpec, origins []Origin, self map[nodePrefix]bool, 
 	return ""
 }
 
-// originOf returns the most specific origin covering prefix.
+// originOf returns the origin declared for exactly this prefix. A more specific
+// prefix may be originated by someone else, and conflicting declarations (anycast,
+// multi-origin) are treated as unknown.
 func originOf(prefix netip.Prefix, origins []Origin) (Origin, bool) {
 	best, found := Origin{}, false
 	for _, o := range origins {
-		if o.Prefix.Bits() <= prefix.Bits() && o.Prefix.Contains(prefix.Addr()) {
-			if !found || o.Prefix.Bits() > best.Prefix.Bits() {
-				best, found = o, true
-			}
+		if o.Prefix.Masked() != prefix {
+			continue
 		}
+		if found && o.ASN != best.ASN {
+			return Origin{}, false
+		}
+		best, found = o, true
 	}
 	return best, found
 }

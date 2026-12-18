@@ -119,9 +119,9 @@ Benchmark runs append resumable JSONL records and write a full `result.json` und
 
 ## Deterministic Check Lint
 
-`internal/lint` runs after the standing policy is merged and before any lab run, with zero LLM. The baseline filter keeps a desired-effect check because it fails on the baseline; a check that can never pass fails there too and would block every change. The lint rejects two such shapes, and records each rejection in the audit trail like a schema rejection:
+`internal/lint` runs after the standing policy is merged and before any lab run, with zero LLM. The baseline filter keeps a desired-effect check because it fails on the baseline; a check that can never pass fails there too and would block every change. The lint rejects two such shapes, and is written to never reject a check that could pass (a Nexus review session found four false-rejection edge cases, now covered by regression tests), and records each rejection in the audit trail like a schema rejection:
 
-- a `bgp_route` check whose `as_path` does not end with the prefix's origin AS (taken from the policy file's `asn` fields and aggregates). Checks inside `inject_routes` scenarios are exempt, since injected routes carry the scenario's own path.
-- a `route` check with `protocol: bgp` (present and active) on the router that originates the prefix: a policy neighbor's own prefixes, or a `network P` line added by the change. That router's RIB holds the static or connected route, never a BGP route.
+- a `bgp_route` check whose plain AS_SEQUENCE `as_path` does not end with the prefix's origin AS. The origin comes from the policy file's `asn` fields and aggregates, for that exact prefix only (a more specific prefix may have another origin; conflicting declarations count as unknown). Paths with AS_SET or confederation segments are skipped, and so are prefixes injected by the check's own `inject_routes` scenario.
+- a `route` check with `protocol: bgp` (present and active) on the router that originates the prefix: a policy neighbor's own prefixes, or a plain `network P` line the change adds under `router bgp` (OSPF `network ... area`, `network ... route-map` and network lines the change removes do not count). That router's RIB holds the static or connected route, never a BGP route.
 
 The config-fix proposer also retries once on an empty, truncated or invalid answer, like the planner; a deliberate "zero edits" answer is not retried.
