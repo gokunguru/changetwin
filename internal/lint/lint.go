@@ -15,11 +15,11 @@ package lint
 import (
 	"fmt"
 	"net/netip"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/frrconf"
 	"github.com/gokunguru/changetwin/internal/planner"
 	"github.com/gokunguru/changetwin/internal/schema"
 )
@@ -31,23 +31,40 @@ type Origin struct {
 	Node   string // lab node that originates it; empty if several or unknown
 }
 
-var networkLine = regexp.MustCompile(`(?m)^\s*network\s+(\S+)`)
+// NodeConfigs supplies per-node parsed FRR configs (pre-change baseline and
+// post-change candidate) so the lint can derive self-origination from the
+// configurations themselves, not only from the policy file and the diff.
+type NodeConfigs struct {
+	Baseline  map[string]frrconf.Config
+	Candidate map[string]frrconf.Config
+}
 
 // Checks splits items into those that can pass and those rejected with a reason.
 // origins usually comes from the standing policy; edits are the change under review
 // (lines it adds with "network P" make that node an originator of P).
 func Checks(items []planner.PlannedCheck, origins []Origin, edits []corpus.Edit) ([]planner.PlannedCheck, []planner.RejectedItem) {
-	self := selfOriginated(origins, edits)
+	return ChecksWithConfigs(items, origins, edits, NodeConfigs{})
+}
+
+// ChecksWithConfigs is Checks with per-node FRR configs (baseline and
+// candidate). Every prefix a node originates in its candidate config
+// (network, aggregate-address, redistributed connected/static) is
+// self-originated there; prefixes originated only on the baseline are
+// additionally self-originated for protection checks, which must pass on the
+// pre-change baseline.
+func ChecksWithConfigs(items []planner.PlannedCheck, origins []Origin, edits []corpus.Edit, cfgs NodeConfigs) ([]planner.PlannedCheck, []planner.RejectedItem) {
+	self, selfBaseline := selfOriginated(origins, edits, cfgs)
 	var kept []planner.PlannedCheck
 	var rejected []planner.RejectedItem
 	for _, item := range items {
+		protection := item.Kind == schema.KindProtection
 		reason := ""
 		if item.Check != nil {
-			reason = checkError(*item.Check, origins, self, false)
+			reason = checkError(*item.Check, origins, self, selfBaseline, protection, false)
 		}
 		if reason == "" && item.Scenario != nil {
 			for _, c := range item.Scenario.Checks {
-				if reason = checkError(c, origins, self, injectedBy(item.Scenario.InjectRoutes, c.Prefix)); reason != "" {
+				if reason = checkError(c, origins, self, selfBaseline, protection, injectedBy(item.Scenario.InjectRoutes, c.Prefix)); reason != "" {
 					reason = fmt.Sprintf("scenario check %q: %s", c.Name, reason)
 					break
 				}
@@ -67,7 +84,13 @@ type nodePrefix struct {
 	prefix netip.Prefix
 }
 
-func selfOriginated(origins []Origin, edits []corpus.Edit) map[nodePrefix]bool {
+// selfOriginated returns two views: prefixes each node originates after the
+// change (any check there can never pass "via bgp"), and prefixes it
+// originates only on the pre-change baseline (a protection check asserting
+// them "via bgp" can never pass on the baseline, where protection checks must
+// hold; a desired-effect check may legitimately pass once the change removes
+// the origination, so those are not blocked).
+func selfOriginated(origins []Origin, edits []corpus.Edit, cfgs NodeConfigs) (map[nodePrefix]bool, map[nodePrefix]bool) {
 	out := map[nodePrefix]bool{}
 	for _, o := range origins {
 		if o.Node != "" {
@@ -86,7 +109,29 @@ func selfOriginated(origins []Origin, edits []corpus.Edit) map[nodePrefix]bool {
 			out[nodePrefix{e.Node, p}] = true
 		}
 	}
-	return out
+	candidateSet := map[string]map[netip.Prefix]bool{}
+	for node, cfg := range cfgs.Candidate {
+		if candidateSet[node] == nil {
+			candidateSet[node] = map[netip.Prefix]bool{}
+		}
+		for _, p := range cfg.OriginatedPrefixes() {
+			out[nodePrefix{node, p}] = true
+			candidateSet[node][p] = true
+		}
+	}
+	baselineOnly := map[nodePrefix]bool{}
+	for node, cfg := range cfgs.Baseline {
+		for _, p := range cfg.OriginatedPrefixes() {
+			if candidateSet[node][p] {
+				continue // still originated after the change
+			}
+			np := nodePrefix{node, p}
+			if !out[np] {
+				baselineOnly[np] = true
+			}
+		}
+	}
+	return out, baselineOnly
 }
 
 // bgpNetworks returns the prefixes of plain "network P" lines that belong to BGP:
@@ -138,7 +183,7 @@ func injectedBy(inj *schema.InjectRoutesSpec, prefix string) bool {
 	return false
 }
 
-func checkError(c schema.CheckSpec, origins []Origin, self map[nodePrefix]bool, injected bool) string {
+func checkError(c schema.CheckSpec, origins []Origin, self, selfBaseline map[nodePrefix]bool, protection, injected bool) string {
 	prefix, err := netip.ParsePrefix(strings.TrimSpace(c.Prefix))
 	if err != nil {
 		return ""
@@ -167,6 +212,9 @@ func checkError(c schema.CheckSpec, origins []Origin, self map[nodePrefix]bool, 
 		}
 		if self[nodePrefix{c.Node, prefix}] {
 			return fmt.Sprintf("%s originates %s itself; its RIB holds the static/connected route, never a BGP route, so a 'via bgp' check there can never pass (check a router that learns it)", c.Node, prefix)
+		}
+		if protection && selfBaseline[nodePrefix{c.Node, prefix}] {
+			return fmt.Sprintf("%s originates %s itself on the pre-change baseline; a protection check asserting it 'via bgp' there can never pass on the baseline (check a router that learns it)", c.Node, prefix)
 		}
 	}
 	return ""

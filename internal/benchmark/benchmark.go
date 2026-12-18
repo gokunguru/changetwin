@@ -115,8 +115,11 @@ func PredictedVerdict(res pipeline.Result) string {
 	switch res.Outcome {
 	case pipeline.OutcomeReadyForApproval:
 		return "safe"
-	case pipeline.OutcomeFixedReadyForApproval, pipeline.OutcomeEscalateHumanReview:
-		// Both mean the proposed change failed validated checks before any fix.
+	case pipeline.OutcomeFixedReadyForApproval, pipeline.OutcomeEscalateHumanReview,
+		pipeline.OutcomeEscalateScopeAmbiguity:
+		// Fixed/escalated mean the proposed change failed validated checks
+		// before any fix; the scope gate escalates deterministically without
+		// trusting the LLM, so its verdict is also "unsafe".
 		return "unsafe"
 	default:
 		return "error"
