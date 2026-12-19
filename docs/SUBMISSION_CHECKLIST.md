@@ -25,7 +25,7 @@
 - [ ] **README results tables verified** against the committed scorecards in `benchmarks/results/` (no unverified or stale numbers).
 - [ ] **Private Nexus usage proof** prepared privately, outside the repository. Do not commit it.
 - [ ] **4-part demo video** recorded, within 4:00–4:30, with no API key, authentication header, or `.env` contents on screen.
-- [ ] **Run D** — `TODO(Run D): add the verified Run D numbers here and in the README once the run completes.` Do not invent numbers.
+- [x] **Run D** — full corpus on the final decision logic: **v1 27/30 (90.0%)**, 17/19 harmful caught, 10/11 safe approved, 11 auto-remediated; **v2 18/18**, 11/11 harmful caught, 7/7 safe approved, 8 auto-remediated. Usage: **88 Nexus calls, 859,107 tokens**; 0 inconclusive/errors and no HTTP 429/402. **Disclosure:** Run D is not held-out on v1/v2 because the lint fixes, scope gate, and per-session acceptance check were designed after earlier misses (Run C: 23 and 29; cross-topology run 1: xt-05). The out-of-corpus cross-topology check scored 4/5 on run 1 and 5/5 on run 2 after the policy fix.
 - [ ] **Daily challenges** (Dec 15–19) are tracked separately and are not part of this submission.
 - [ ] **Trademark note** present in the README and video: ChangeTwin is an independent project that uses / works with Netdryrun as an unmodified external CLI (Apache-2.0); it is not affiliated with or endorsed by Netdryrun. The product name is ChangeTwin.
 
@@ -35,7 +35,7 @@
 
 1. **Problem and pitch** — title card, a ticket and diff beside an empty check specification, and the pipeline: Nexus proposes → deterministic policy + baseline filter → Netdryrun executes → human approves.
 2. **Live demo and cross-topology PR gate** — environment check, `scripts/demo.sh` (case 06 approved; case 30 caught and repaired with the validated-check SHA-256 unchanged), the HTML review card, then the xt-05 `check-diff` PR gate on a temporary git repo with its PR comment and config-only fix.
-3. **Results, standing policy, and honest misses** — scorecards from `benchmarks/results/` for Runs A/B/C on v1 and v2, the deterministic policy floor, ensemble token cost, and the honest-miss discussion.
+3. **Results, standing policy, and honest misses** — scorecards from `benchmarks/results/` for Runs A/B/C/D on v1 and v2, the deterministic policy floor, ensemble token cost, the Run D disclosure, and the honest-miss discussion.
 4. **How Fireworks Nexus is used** — OpenAI-compatible endpoint (`https://api.fireworks.ai/inference/v1`, `model=auto`), ensemble, plan prefetch, resolved open-weights model labels, development workflow, and the closing card.
 
 **Mandatory narration phrase (Part 4, verbatim):**
@@ -83,4 +83,4 @@ Manual checks:
 - [ ] Confirm the video contains the exact mandatory phrase above and no secrets.
 - [ ] Confirm the README links to this checklist and to `scripts/video_walkthrough.sh`.
 - [ ] Confirm the private Nexus usage proof is ready to attach privately, outside the repo.
-- [ ] Confirm Run D is either filled in from real results or left as the explicit TODO marker.
+- [ ] Confirm the Run D figures and adjacent not-held-out disclosure match the committed `benchmarks/results/run_d/` scorecards.

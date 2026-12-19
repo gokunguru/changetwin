@@ -2,7 +2,7 @@
 
 ChangeTwin turns a change ticket, configuration diff, and compact topology summary into executable pre-production checks. It uses [Netdryrun](https://github.com/netdryrun/Netdryrun) v0.4.3 as an unmodified external CLI and keeps model proposals separate from deterministic enforcement.
 
-**TODO — Run D: in progress — numbers will be added when it completes.**
+**Run D (final decision logic):** the full corpus scored **27/30 on v1** (17/19 harmful caught, 10/11 safe approved, 11 auto-remediated) and **18/18 on v2** (11/11 harmful caught, 7/7 safe approved, 8 auto-remediated), with no inconclusive or error outcomes. **Disclosure:** the lint fixes, scope gate, and per-session acceptance check were designed after seeing earlier runs' misses (Run C: 23 and 29; cross-topology run 1: xt-05), so Run D is **not a held-out result** on v1/v2. The cross-topology lab is the out-of-corpus check: **4/5** on run 1 and **5/5** on run 2 after the policy fix.
 
 ## Pipeline
 
@@ -74,6 +74,12 @@ Planner robustness: every completion is capped by `max_tokens` (default 32,768, 
 4. The command can emit the full JSON result, an XSS-safe self-contained HTML review card through Go `html/template`, and a Markdown PR comment including scope findings. It never deploys or posts to a hosting provider itself.
 
 Process exit codes are `0` for ready/fixed-ready-for-human-approval, `1` for blocked or escalated, `2` for inconclusive, and `3` for usage or runtime errors.
+
+### Git snapshots, offline rendering, and CI
+
+- `internal/gitsnap` powers `check-diff --git-ref BASE..HEAD` (or `BASE...HEAD`) and `--staged`. It extracts the baseline and candidate lab snapshots with the git CLI into a temporary directory, validates revisions, and rejects unsafe archive paths. `--repo` and `--subdir` select the repository and lab directory.
+- `changetwin render --result result.json [--html review.html] [--pr-comment comment.md] [--svg review.svg]` regenerates review artifacts from a saved Result JSON without Nexus or a lab. HTML uses the same contextual escaping as the live pipeline; `internal/cardsvg` renders the static SVG card deterministically.
+- [`examples/ci/`](../examples/ci/) contains a ready-to-copy GitHub Actions PR-gate template and setup instructions. It uses `--git-ref`, uploads the HTML card and Result JSON, posts or updates one PR comment, and fails on blocked, inconclusive, or error exits.
 
 ## “Test the Tests” Truth Table
 

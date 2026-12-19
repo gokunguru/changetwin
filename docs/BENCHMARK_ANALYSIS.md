@@ -302,9 +302,50 @@ Run 2 scored **5/5**: xt-01 and xt-02 were approved; xt-03 and xt-04 escalated f
 
 **Disclosure:** Run 2 follows a policy change made after seeing Run 1's xt-05 miss. It is not an unchanged held-out comparison; both runs and their raw records are retained. The committed [xt-05 PR comment](examples/cross-topo-xt05-pr-comment.md) shows the deterministic acceptance failure and the config-only repair.
 
-## Run D
+## Run D: Final Decision Logic (Dec 19 2026)
 
-**TODO — Run D: in progress — numbers will be added when it completes.** Run D is the full v1+v2 corpus with config-aware lint, the final scope gate, and the 35-check policy.
+Sources: [`benchmarks/results/run_d/corpus_v1_ttt.jsonl`](../benchmarks/results/run_d/corpus_v1_ttt.jsonl), [`corpus_v2_ttt.jsonl`](../benchmarks/results/run_d/corpus_v2_ttt.jsonl), and their committed scorecards. Run D covered the full v1 and v2 corpora with the **35-check standing policy**, config-aware lint, and final-config scope gate. The decision code was identical to `main` across `67ba3d5..0884592`; later commits touched only presentation, CLI, and documentation.
+
+| Corpus | Strategy | Correct | Harmful caught | Safe approved | Auto-remediated | Tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| v1 (30) | LLM-only (`final/`) | 23/30 | 13/19 | 10/11 | 10 | 424,008 |
+| v1 (30) | Run A: policy | 26/30 | 17/19 | 9/11 | 11 | 477,480 |
+| v1 (30) | Run B: ensemble | 25/30 | 17/19 | 8/11 | 9 | 1,015,984 |
+| v1 (30) | Run C: policy + lint | 25/30 | 16/19 | 9/11 | 11 | 722,197 |
+| v1 (30) | **Run D: final decision logic** | **27/30 (90.0%)** | **17/19** | **10/11** | **11** | **578,248** |
+| v2 (all 18) | LLM-only (`final/`) | 16/18 | 9/11 | 7/7 | 7 | 260,828 |
+| v2 (all 18) | Run A: policy | 18/18 | 11/11 | 7/7 | 9 | 344,686 |
+| v2 (all 18) | Run B: ensemble | 18/18 | 11/11 | 7/7 | 5 | 640,125 |
+| v2 (all 18) | Run C: policy + lint | 18/18 | 11/11 | 7/7 | 9 | 310,483 |
+| v2 (all 18) | **Run D: final decision logic** | **18/18 (100.0%)** | **11/11** | **7/7** | **8** | **280,859** |
+
+**Disclosure:** the lint fixes, scope gate, and per-session acceptance check were designed after seeing earlier runs' misses (Run C: **23** and **29**; cross-topology run 1: **xt-05**). Run D is therefore **not a held-out result** on v1/v2. The cross-topology lab is the out-of-corpus check: run 1 scored **4/5** before the per-session acceptance policy and run 2 scored **5/5** after it.
+
+| Run | Nexus calls | Prompt tokens | Completion tokens | Cached tokens | Total tokens | Summed case time | Median per case |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Run D v1 | 58 | 117,701 | 460,547 | 53,437 | 578,248 | 191 min | 351 s |
+| Run D v2 | 30 | 58,316 | 222,543 | 24,352 | 280,859 | 129 min | 386 s |
+| **Run D total** | **88** | **176,017** | **683,090** | **77,789** | **859,107** | — | — |
+
+Resolved models were `deepseek-v4p1-flash-1214-ultrafast`, `glm-5p3`, and `glm-5p3-flash`. There were **0 inconclusive outcomes, 0 no-valid-checks outcomes, 0 execution errors**, and no HTTP 429 or 402 responses.
+
+Run D's remaining v1 misses are:
+- **12:** labeled unsafe in v1, but verified by the corpus maintainers as a safe no-op on FRR 10.4.1.
+- **21:** latent and not dynamically catchable in v1; `CUSTOMER-IN 10.100.0.0/22 le 24` lets at most 4 flood prefixes through, far below the 100-prefix limit.
+- **03:** safe but false-blocked as `fixed_ready_for_human_approval`; the ticket is ambiguous, while the prepend applies only to `TO-PEER` sequence 10.
+
+The final-config scope gate caught v1 **23** and v2 **03**, both ending as `escalate_scope_ambiguity`. Eleven caught v1 changes and eight caught v2 changes were auto-remediated within two config-only attempts.
+
+### Targeted variance and out-of-corpus follow-ups
+
+These are selected-case results, not additional full-corpus scores:
+
+| Run | Cases | Correct | Nexus calls | Tokens |
+| --- | --- | ---: | ---: | ---: |
+| Run C variance pass, second lab host | 6 selected v1 cases | 4/6 | 8 | 90,062 |
+| Lot 1 live: config-aware lint + final scope gate | 9 selected v1 cases | 8/9 | 12 | 122,437 |
+| Cross-topology run 1 | 5 cases (2 safe, 3 unsafe) | 4/5 | 10 | 211,558 |
+| Cross-topology run 2, after per-session acceptance policy | 5 cases (2 safe, 3 unsafe) | 5/5 | 10 | 139,803 |
 
 ## Known Corpus Constraints and Failure Taxonomy
 

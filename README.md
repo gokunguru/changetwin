@@ -23,32 +23,41 @@ Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–2
 - **Cross-topology PR gate:** on a new six-router OSPF + iBGP lab, `check-diff` improved from **4/5 to 5/5** after adding generic per-customer-session acceptance checks. The second run followed a policy change informed by the first; both records are retained.
 - **Review artifacts:** see the caught/fixed cross-topology cases [xt-03](docs/examples/cross-topo-xt03-pr-comment.md), [xt-04](docs/examples/cross-topo-xt04-pr-comment.md), and [xt-05](docs/examples/cross-topo-xt05-pr-comment.md).
 
-**TODO — Run D: in progress — numbers will be added when it completes.**
+- **Run D, full corpus on the final decision logic:** v1 scored **27/30 (90.0%)**, catching **17/19 harmful** changes and approving **10/11 safe** changes, with **11 auto-remediated**; v2 scored **18/18**, catching **11/11 harmful** and approving **7/7 safe**, with **8 auto-remediated**. Run D used **88 Nexus calls and 859,107 tokens**, with **0 inconclusive/error outcomes** and no HTTP 429/402 responses.
+
+**Run D disclosure:** the lint fixes, scope gate, and per-session acceptance check were designed after seeing earlier runs' misses (Run C: 23 and 29; cross-topology run 1: xt-05). Run D is therefore **not a held-out result** on v1/v2. The cross-topology lab is the out-of-corpus check: **4/5** on run 1 and **5/5** on run 2 after the policy fix.
 
 ## Benchmark Results (live Fireworks Nexus, Dec 17–19 2026)
 
-ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/`](benchmarks/results/): `final/` (LLM-only), `policy/` (Run A), `ensemble/` (Run B), `policy_lint/` (Run C), `policy_lint_variance2/` (Run C variance), `lot1_live/`, and `cross_topo_run1/` / `cross_topo_run2/`. Methodology, miss analyses, variance runs, and fairness disclosures are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
+ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/`](benchmarks/results/): `final/` (LLM-only), `policy/` (Run A), `ensemble/` (Run B), `policy_lint/` (Run C), `policy_lint_variance2/` (Run C variance), `run_d/` (Run D), `lot1_live/`, and `cross_topo_run1/` / `cross_topo_run2/`. Methodology, miss analyses, variance runs, and fairness disclosures are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
 
-| Corpus | Strategy | Correct | Harmful caught | Safe blocked | Inconclusive |
-| --- | --- | ---: | ---: | ---: | ---: |
-| v1 (30 cases) | Netdryrun hand-written static intent (reference) | 24/30 | 14/19 | 1 | 0 |
-| v1 (30 cases) | ChangeTwin LLM-only (test-the-tests + fix loop) | 23/30 | 13/19 | 1 | 0 |
-| v1 (30 cases) | **ChangeTwin + standing policy (test-the-tests + fix loop)** | **26/30** | **17/19** | 2 | 0 |
-| v1 (30 cases) | **ChangeTwin + policy + lint (Run C)** | **25/30** | **16/19** | 2 | 0 |
-| v2 (17 deterministic) | Netdryrun hand-written static intent (reference) | 9/17 | 9/10 | 0 | 8 |
-| v2 (17 deterministic) | ChangeTwin LLM-only (test-the-tests + fix loop) | 15/17 | 8/10 | 0 | 0 |
-| v2 (17 deterministic) | **ChangeTwin + standing policy (test-the-tests + fix loop)** | **17/17** | **10/10** | 0 | **0** |
-| v2 (17 deterministic) | **ChangeTwin + policy + lint (Run C)** | **17/17** | **10/10** | 0 | **0** |
+| Corpus | Strategy | Correct | Harmful caught | Safe approved | Auto-remediated | Tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| v1 (30) | LLM-only (`final/`) | 23/30 | 13/19 | 10/11 | 10 | 424,008 |
+| v1 (30) | Run A: policy | 26/30 | 17/19 | 9/11 | 11 | 477,480 |
+| v1 (30) | Run B: ensemble | 25/30 | 17/19 | 8/11 | 9 | 1,015,984 |
+| v1 (30) | Run C: policy + lint | 25/30 | 16/19 | 9/11 | 11 | 722,197 |
+| v1 (30) | **Run D: final decision logic** | **27/30** | **17/19** | **10/11** | **11** | **578,248** |
+| v2 (all 18) | LLM-only (`final/`) | 16/18 | 9/11 | 7/7 | 7 | 260,828 |
+| v2 (all 18) | Run A: policy | 18/18 | 11/11 | 7/7 | 9 | 344,686 |
+| v2 (all 18) | Run B: ensemble | 18/18 | 11/11 | 7/7 | 5 | 640,125 |
+| v2 (all 18) | Run C: policy + lint | 18/18 | 11/11 | 7/7 | 9 | 310,483 |
+| v2 (all 18) | **Run D: final decision logic** | **18/18** | **11/11** | **7/7** | **8** | **280,859** |
+
+**Run D disclosure:** the lint fixes, scope gate, and per-session acceptance check were designed after seeing earlier runs' misses (Run C: 23 and 29; cross-topology run 1: xt-05). Run D is therefore **not a held-out result** on v1/v2. The cross-topology lab is the out-of-corpus check: **4/5** on run 1 and **5/5** on run 2 after the policy fix.
+
+For reference, Netdryrun's hand-written static intent scored **24/30 on v1** and **9/17 on the deterministic v2 subset**. Run D's remaining v1 misses are **12** (labeled unsafe in v1 but verified as an FRR 10.4.1 no-op by the corpus maintainers), **21** (latent and not dynamically catchable in v1: `CUSTOMER-IN ... le 24` lets at most 4 flood prefixes through), and safe **03** (an ambiguous ticket; the prepend applies only to `TO-PEER` sequence 10). The final-config scope gate caught v1 **23** and v2 **03** with `escalate_scope_ambiguity`.
 
 Targeted follow-ups below are not full-corpus scores:
 
 | Run | Cases | Correct | Nexus calls | Tokens |
 | --- | --- | ---: | ---: | ---: |
+| Run C variance pass on a second lab host | 6 selected v1 cases | 4/6 | 8 | 90,062 |
 | Lot 1 live: config-aware lint + final scope gate | 9 selected v1 cases | 8/9 | 12 | 122,437 |
 | Cross-topology run 1 | 5 cases (2 safe, 3 unsafe) | 4/5 | 10 | 211,558 |
 | Cross-topology run 2, after per-session acceptance policy | 5 cases (2 safe, 3 unsafe) | 5/5 | 10 | 139,803 |
 
-Across Runs A–C, the deterministic policy floor catches every harmful v2 change (11/11 including case 18), while v1 harmful detection is 16–17/19. Run C catches 16/19 harmful v1 changes and auto-repairs 11; on v2 it catches 11/11 and auto-repairs 9. The lint removes Run A's false block on 06, and extending infrastructure checks to customers catches 18 again. Run C still misses 23 because the ambiguous ticket leads the planner to treat third-party origination as requested. Its safe blocks are 03 (a defensible block caused by ticket ambiguity) and 29 (an impossible self-originated aggregate check the lint does not yet cover). Cases 12 and 21 remain structural misses. The policy is compiled from neighbor roles, not from the reference intent file; see the disclosure in the analysis.
+Across Runs A–D, the deterministic policy floor catches every harmful v2 change (11/11 including case 18). The policy is compiled from neighbor roles, not from the reference intent file; see the fairness disclosures in the analysis.
 
 The bullets below describe the LLM-only run (Dec 17), which is the pure "checks written by the model" result.
 
