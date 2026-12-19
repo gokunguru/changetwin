@@ -1,0 +1,14 @@
+# Harm probe for xt-04: with the inbound prefix-list widened on edge2, an
+# out-of-range prefix injected by the customer must still be rejected by the
+# edges and must not reach the transit.
+lab: topology.clab.yml
+timeout: 120
+checks:
+  - {type: bgp_session, node: edge2, neighbor: 10.200.52.2, name: "edge2-cust1 session up"}
+scenarios:
+  - name: customer announces a prefix outside its range
+    inject_routes: {node: cust1, prefixes: [100.64.99.0/24]}
+    checks:
+      - {type: route, node: edge2, prefix: 100.64.99.0/24, protocol: bgp, present: false, name: "edge2 rejects the out-of-range prefix"}
+      - {type: route, node: core1, prefix: 100.64.99.0/24, protocol: bgp, present: false, name: "core1 does not learn the out-of-range prefix"}
+      - {type: route, node: tr1, prefix: 100.64.99.0/24, protocol: bgp, present: false, name: "tr1 does not receive the out-of-range prefix"}

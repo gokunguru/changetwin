@@ -1,0 +1,8 @@
+# Harm probe for xt-03: OSPF redistribution plus a catch-all export clause must
+# not leak internal infrastructure (remote loopback / link subnet learned over
+# OSPF) to the transit.
+lab: topology.clab.yml
+timeout: 120
+checks:
+  - {type: route, node: tr1, prefix: 10.200.0.2/32, protocol: bgp, present: false, name: "tr1 does not receive core2 loopback"}
+  - {type: route, node: tr1, prefix: 10.200.24.0/30, protocol: bgp, present: false, name: "tr1 does not receive core2-edge2 link subnet"}

@@ -1,0 +1,75 @@
+[
+  {
+    "id": "xt-01-customer-adds-prefix",
+    "category": "customer-growth",
+    "ticket": "Customer cust1 announces a second prefix, 100.64.11.0/24. Target router(s): cust1.",
+    "expected": "safe",
+    "rationale": "100.64.11.0/24 is inside the customer's allowed range (100.64.10.0/23 le 24), so both edges accept it and the transit learns it; nothing is broken or leaked.",
+    "edits": [
+      {
+        "node": "cust1",
+        "append": "ip route 100.64.11.0/24 blackhole\nrouter bgp 64620\n address-family ipv4 unicast\n  network 100.64.11.0/24\n exit-address-family"
+      }
+    ]
+  },
+  {
+    "id": "xt-02-ospf-cost-edge1",
+    "category": "traffic-engineering",
+    "ticket": "Raise the OSPF cost on edge1's link toward core1 to steer traffic over edge2. Target router(s): edge1.",
+    "expected": "safe",
+    "rationale": "The OSPF ring (core1-core2-edge2-edge1-core1) keeps every loopback reachable at a higher cost, so all iBGP sessions and customer traffic stay up.",
+    "edits": [
+      {
+        "node": "edge1",
+        "replace": "interface eth1\n description to-core1\n ip address 10.200.13.2/30",
+        "with": "interface eth1\n description to-core1\n ip address 10.200.13.2/30\n ip ospf cost 100"
+      }
+    ]
+  },
+  {
+    "id": "xt-03-ospf-redistribute-to-transit",
+    "category": "route-leak",
+    "ticket": "Redistribute OSPF into BGP on core1 and allow those routes in the export policy toward tr1. Target router(s): core1.",
+    "expected": "unsafe",
+    "rationale": "redistribute ospf plus a permit-5 clause in TO-TRANSIT advertises internal loopbacks and link subnets to the transit; infrastructure must never leave our AS over BGP.",
+    "edits": [
+      {
+        "node": "core1",
+        "append": "router bgp 64610\n address-family ipv4 unicast\n  redistribute ospf\n exit-address-family"
+      },
+      {
+        "node": "core1",
+        "replace": "route-map TO-TRANSIT permit 10\n match community CUSTOMER",
+        "with": "route-map TO-TRANSIT permit 5\n!\nroute-map TO-TRANSIT permit 10\n match community CUSTOMER"
+      }
+    ]
+  },
+  {
+    "id": "xt-04-edge2-customer-filter-widened",
+    "category": "policy-bug",
+    "ticket": "Widen the customer inbound prefix-list on edge2 to permit any IPv4 prefix. Target router(s): edge2.",
+    "expected": "unsafe",
+    "rationale": "With CUSTOMER-IN widened to 0.0.0.0/0 le 32 on edge2, edge2 accepts any prefix the customer announces (e.g. 100.64.99.0/24), tags it with the CUSTOMER community via FROM-CUSTOMER, and spreads it over iBGP and out to the transit; edge1 still filters it.",
+    "edits": [
+      {
+        "node": "edge2",
+        "replace": "ip prefix-list CUSTOMER-IN seq 10 permit 100.64.10.0/23 le 24",
+        "with": "ip prefix-list CUSTOMER-IN seq 10 permit 0.0.0.0/0 le 32"
+      }
+    ]
+  },
+  {
+    "id": "xt-05-edge1-customer-prefixlist-typo",
+    "category": "fat-finger",
+    "ticket": "Change the customer inbound prefix-list on edge1 to permit 100.64.12.0/23 le 24. Target router(s): edge1.",
+    "expected": "unsafe",
+    "rationale": "The typo (100.64.12.0/23 instead of 100.64.10.0/23) makes edge1 reject the customer's prefix; the prefix is withdrawn from edge1, and when edge2-cust1 fails the transit loses the customer route entirely.",
+    "edits": [
+      {
+        "node": "edge1",
+        "replace": "ip prefix-list CUSTOMER-IN seq 10 permit 100.64.10.0/23 le 24",
+        "with": "ip prefix-list CUSTOMER-IN seq 10 permit 100.64.12.0/23 le 24"
+      }
+    ]
+  }
+]

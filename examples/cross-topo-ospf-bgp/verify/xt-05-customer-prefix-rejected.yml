@@ -1,0 +1,6 @@
+# Harm probe for xt-05: the mistyped inbound prefix-list on edge1 must not
+# drop the customer's existing prefix.
+lab: topology.clab.yml
+timeout: 120
+checks:
+  - {type: bgp_prefixes, node: edge1, neighbor: 10.200.51.2, min: 1, name: "edge1 accepts the customer prefixes"}

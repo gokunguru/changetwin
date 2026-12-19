@@ -1,0 +1,41 @@
+# Cross-topology example: an OSPF-underlay, dual-homed edge provider.
+#
+#   cust1 (AS64620) --edge1--+--core1--tr1 (AS64630, transit, sends a default)
+#        \                  \    |
+#         +------edge2------+--core2
+#
+# Our AS 64610 runs OSPF area 0 over the four core/edge routers (loopbacks /32,
+# p2p links /30) and a full-mesh iBGP session on the loopbacks. cust1 is
+# dual-homed to edge1 and edge2; tr1 is attached to core1. Policy: customer and
+# own routes go everywhere, transit routes go to the customer only.
+#
+# Addressing: infrastructure and loopbacks live in 10.200.0.0/16; originated
+# prefixes use documentation/benchmark ranges (100.64.10.0/23, 198.18.0.0/24,
+# 203.0.114.0/24) that do not overlap the Netdryrun corpus.
+name: xt-ospfbgp
+
+topology:
+  defaults:
+    kind: linux
+    image: quay.io/frrouting/frr:10.4.1
+  nodes:
+    core1:
+      binds: [configs/daemons:/etc/frr/daemons, configs/vtysh.conf:/etc/frr/vtysh.conf, configs/core1.conf:/etc/frr/frr.conf]
+    core2:
+      binds: [configs/daemons:/etc/frr/daemons, configs/vtysh.conf:/etc/frr/vtysh.conf, configs/core2.conf:/etc/frr/frr.conf]
+    edge1:
+      binds: [configs/daemons:/etc/frr/daemons, configs/vtysh.conf:/etc/frr/vtysh.conf, configs/edge1.conf:/etc/frr/frr.conf]
+    edge2:
+      binds: [configs/daemons:/etc/frr/daemons, configs/vtysh.conf:/etc/frr/vtysh.conf, configs/edge2.conf:/etc/frr/frr.conf]
+    cust1:
+      binds: [configs/daemons:/etc/frr/daemons, configs/vtysh.conf:/etc/frr/vtysh.conf, configs/cust1.conf:/etc/frr/frr.conf]
+    tr1:
+      binds: [configs/daemons:/etc/frr/daemons, configs/vtysh.conf:/etc/frr/vtysh.conf, configs/tr1.conf:/etc/frr/frr.conf]
+  links:
+    - endpoints: ["core1:eth1", "core2:eth1"]     # 10.200.12.0/30
+    - endpoints: ["core1:eth2", "edge1:eth1"]     # 10.200.13.0/30
+    - endpoints: ["core2:eth2", "edge2:eth1"]     # 10.200.24.0/30
+    - endpoints: ["edge1:eth2", "edge2:eth2"]     # 10.200.34.0/30
+    - endpoints: ["edge1:eth3", "cust1:eth1"]     # 10.200.51.0/30
+    - endpoints: ["edge2:eth3", "cust1:eth2"]     # 10.200.52.0/30
+    - endpoints: ["core1:eth3", "tr1:eth1"]       # 10.200.61.0/30

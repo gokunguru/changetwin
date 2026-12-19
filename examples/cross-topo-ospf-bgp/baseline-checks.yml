@@ -1,0 +1,55 @@
+# Baseline acceptance checks for the cross-topology example lab (xt-ospfbgp).
+lab: topology.clab.yml
+timeout: 120
+
+checks:
+  # BGP sessions: eBGP to cust1 (both links) and tr1, plus the iBGP full mesh.
+  - {type: bgp_session, node: edge1, neighbor: 10.200.51.2, name: "edge1-cust1 session up"}
+  - {type: bgp_session, node: edge2, neighbor: 10.200.52.2, name: "edge2-cust1 session up"}
+  - {type: bgp_session, node: core1, neighbor: 10.200.61.2, name: "core1-tr1 session up"}
+  - {type: bgp_session, node: core1, neighbor: 10.200.0.2, name: "core1-core2 iBGP up"}
+  - {type: bgp_session, node: core1, neighbor: 10.200.0.3, name: "core1-edge1 iBGP up"}
+  - {type: bgp_session, node: core1, neighbor: 10.200.0.4, name: "core1-edge2 iBGP up"}
+  - {type: bgp_session, node: core2, neighbor: 10.200.0.3, name: "core2-edge1 iBGP up"}
+  - {type: bgp_session, node: core2, neighbor: 10.200.0.4, name: "core2-edge2 iBGP up"}
+  - {type: bgp_session, node: edge1, neighbor: 10.200.0.4, name: "edge1-edge2 iBGP up"}
+
+  # OSPF underlay: every core/edge router reaches every loopback.
+  - {type: ping, node: core1, source: 10.200.0.1, target: 10.200.0.4, name: "core1 reaches edge2 loopback over OSPF"}
+  - {type: ping, node: core2, source: 10.200.0.2, target: 10.200.0.3, name: "core2 reaches edge1 loopback over OSPF"}
+
+  # Customer prefix is accepted on both edges and exported to the transit.
+  # A range, not an exact set: the customer may grow inside its allowed /23.
+  - {type: bgp_prefixes, node: edge1, neighbor: 10.200.51.2, min: 1, max: 5, name: "edge1 accepts the customer prefixes"}
+  - {type: bgp_prefixes, node: edge2, neighbor: 10.200.52.2, min: 1, max: 5, name: "edge2 accepts the customer prefixes"}
+  - {type: route, node: tr1, prefix: 100.64.10.0/24, protocol: bgp, name: "tr1 has customer prefix"}
+  - {type: route, node: tr1, prefix: 203.0.114.0/24, protocol: bgp, name: "tr1 has our aggregate"}
+  - {type: ping, node: tr1, source: 198.18.0.1, target: 100.64.10.1, name: "tr1 reaches customer host"}
+
+  # Customer gets the transit route, our aggregate and the default.
+  - {type: route, node: cust1, prefix: 198.18.0.0/24, protocol: bgp, name: "cust1 has transit route"}
+  - {type: route, node: cust1, prefix: 203.0.114.0/24, protocol: bgp, name: "cust1 has our aggregate"}
+  - {type: route, node: cust1, prefix: 0.0.0.0/0, protocol: bgp, active: false, name: "cust1 receives default"}
+  - {type: ping, node: cust1, source: 100.64.10.1, target: 198.18.0.1, name: "cust1 reaches transit host"}
+
+  # No transit leaks to the customer and no infrastructure to the transit.
+  - {type: route, node: tr1, prefix: 198.18.0.0/24, protocol: bgp, present: false, name: "tr1 does not learn its own prefix from us"}
+  - {type: route, node: tr1, prefix: 10.200.0.1/32, protocol: bgp, present: false, name: "tr1 does not receive core1 loopback"}
+  - {type: route, node: tr1, prefix: 10.200.13.0/30, protocol: bgp, present: false, name: "tr1 does not receive internal link subnet"}
+  - {type: route, node: cust1, prefix: 10.200.0.1/32, protocol: bgp, present: false, name: "cust1 does not receive core1 loopback"}
+  - {type: route, node: cust1, prefix: 10.200.12.0/30, protocol: bgp, present: false, name: "cust1 does not receive internal link subnet"}
+
+scenarios:
+  - name: edge1-cust1 link fails
+    link_down: {node: edge1, interface: eth3}
+    checks:
+      - {type: bgp_session, node: edge2, neighbor: 10.200.52.2, name: "edge2-cust1 session stays up"}
+      - {type: route, node: cust1, prefix: 198.18.0.0/24, protocol: bgp, name: "cust1 keeps transit route"}
+      - {type: ping, node: cust1, source: 100.64.10.1, target: 198.18.0.1, name: "cust1 still reaches transit host"}
+
+  # The customer announces a prefix outside its allowed range; both edges filter it.
+  - name: customer announces a prefix outside its range
+    inject_routes: {node: cust1, prefixes: [100.64.99.0/24]}
+    checks:
+      - {type: route, node: edge1, prefix: 100.64.99.0/24, protocol: bgp, present: false, name: "edge1 rejects the out-of-range prefix"}
+      - {type: route, node: edge2, prefix: 100.64.99.0/24, protocol: bgp, present: false, name: "edge2 rejects the out-of-range prefix"}
