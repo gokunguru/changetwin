@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChangeTwin review — check-diff</title>
+<style>
+:root{color-scheme:light;--ink:#172033;--muted:#5c667a;--line:#dbe1eb;--paper:#f5f7fb;--card:#fff;--accent:#3157d5;--good:#146c43;--bad:#a61b1b;--warn:#8a5200}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1050px;margin:0 auto;padding:36px 22px 64px}header{border-bottom:3px solid var(--accent);padding-bottom:20px;margin-bottom:22px}h1{font-size:28px;margin:0 0 6px}h2{font-size:19px;margin:0 0 14px}h3{font-size:15px;margin:18px 0 6px}.eyebrow{color:var(--accent);font-weight:750;letter-spacing:.08em;text-transform:uppercase;font-size:12px}.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 2px 8px #17203308}.banner{border-left:5px solid var(--warn);background:#fff8e8;padding:14px 18px;border-radius:8px;font-weight:650}.banner.safe{border-color:var(--good);background:#edf9f2}.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.meta div{padding:10px 0}.label{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}code{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#111827;color:#e5edf9;padding:14px;border-radius:8px;overflow:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:10px 8px}th{color:var(--muted);font-size:12px;text-transform:uppercase}.tag{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:750}.kept{background:#e6f5ec;color:var(--good)}.rejected{background:#fdecec;color:var(--bad)}ul{margin:6px 0;padding-left:22px}.ticket{white-space:pre-wrap}.hash{font-size:12px}.footer{color:var(--muted);font-size:13px;margin-top:24px}@media(max-width:650px){main{padding:22px 12px}.card{padding:14px}table{display:block;overflow-x:auto}}
+</style>
+</head>
+<body><main>
+<header><div class="eyebrow">ChangeTwin · pre-production review</div><h1>check-diff</h1><div class="muted">Executable checks proposed by Fireworks Nexus and enforced by Netdryrun.</div></header>
+<div class="banner ">Human approval required. ChangeTwin never modifies production; review and deploy manually.</div>
+<section class="card"><h2>Decision</h2><div class="meta"><div><span class="label">Outcome</span><strong>escalate_human_review</strong></div><div><span class="label">Candidate verdict</span>Exit 1 · 47 passed · 5 failed</div><div><span class="label">Validated checks SHA-256</span><code class="hash">9ae1a34718f74d6712db6b11bbefb90aa9442415060adf876d552429dbdf6ca4</code></div></div><p><strong>Escalation:</strong> validation still failing after 2 bounded remediation attempts</p></section>
+<section class="card"><h2>Change ticket</h2><div class="ticket">Widen the customer inbound prefix-list on edge2 to permit any IPv4 prefix. Target router(s): edge2.</div></section>
+<section class="card"><h2>Proposed configuration diff (before → after)</h2><pre>--- a/configs/edge2.conf
+&#43;&#43;&#43; b/configs/edge2.conf
+@@
+-ip prefix-list CUSTOMER-IN seq 10 permit 100.64.10.0/23 le 24
+&#43;ip prefix-list CUSTOMER-IN seq 10 permit 0.0.0.0/0 le 32
+</pre></section>
+
+<section class="card"><h2>Extracted intent</h2><p>Widen the inbound customer prefix-list CUSTOMER-IN on edge2 (session to cust1 10.200.52.2) from &#39;100.64.10.0/23 le 24&#39; to &#39;0.0.0.0/0 le 32&#39;, permitting any IPv4 prefix from the customer.</p><div class="meta"><div><h3>Protected flows</h3><ul><li>Existing customer prefix 100.64.10.0/24 must still be accepted on edge2 and propagate to core2, core1 and tr1</li><li>All BGP sessions in AS64610 and to cust1/tr1 remain established</li><li>No infrastructure /30s, loopbacks, or third-party prefixes (1.1.1.0/24, 8.8.8.0/24, 9.9.9.0/24) leak to the upstream tr1</li><li>Customer routes accepted on edge2 continue to carry community 64610:100 set by FROM-CUSTOMER</li></ul></div><div><h3>Desired effects</h3><ul><li>cust1 can now announce prefixes on edge2 that the old filter rejected (outside 100.64.10.0/23, longer than /24), and they propagate into AS64610</li></ul></div></div><h3>Ambiguities requiring human clarification</h3><ul><li>&#39;Any IPv4 prefix&#39; includes 0.0.0.0/0: a customer-originated default would be accepted on edge2 with local-preference 300 and would override the transit-learned default network-wide. Confirm this is intended.</li><li>No egress change accompanies this: third-party prefixes accepted from cust1 get community 64610:100 and match TO-TRANSIT permit 10 on core1, so they would be exported to tr1 (transit leak). Should FROM-CUSTOMER tag such routes no-export or should TO-TRANSIT gain filtering?</li><li>edge1&#39;s CUSTOMER-IN filter for the same customer remains strict (100.64.10.0/23 le 24), creating asymmetric acceptance between the two customer-facing edges. Confirm this is intentional.</li><li>max-prefix 50 on edge2&#39;s cust1 session is unchanged; confirm it is still the right bound now that any prefix is filter-permitted.</li></ul></section>
+<section class="card"><h2>Baseline “test-the-tests” audit</h2><table><thead><tr><th>Decision</th><th>Check</th><th>Kind</th><th>Baseline exit</th><th>Reason</th></tr></thead><tbody><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-session-edge1-cust1</code><br>edge1 session to cust1 (customer) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-session-edge2-cust1</code><br>edge2 session to cust1 (customer) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-session-core1-tr1</code><br>core1 session to tr1 (upstream) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-accept-edge1-cust1</code><br>edge1 accepts prefixes from cust1 (customer)</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-accept-edge2-cust1</code><br>edge2 accepts prefixes from cust1 (customer)</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-export-tr1-100-64-10-0-24</code><br>tr1 receives our 100.64.10.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-export-tr1-203-0-114-0-24</code><br>tr1 receives our 203.0.114.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-customer-cust1-tr1-198-18-0-0-24</code><br>cust1 receives upstream route 198.18.0.0/24</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-customer-cust1-default</code><br>cust1 receives the default route</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-reach-cust1-tr1</code><br>cust1 reaches tr1 host 198.18.0.1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-0-1-32</code><br>tr1 does not receive infrastructure prefix 10.200.0.1/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-0-2-32</code><br>tr1 does not receive infrastructure prefix 10.200.0.2/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-0-3-32</code><br>tr1 does not receive infrastructure prefix 10.200.0.3/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-0-4-32</code><br>tr1 does not receive infrastructure prefix 10.200.0.4/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-12-0-30</code><br>tr1 does not receive infrastructure prefix 10.200.12.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-13-0-30</code><br>tr1 does not receive infrastructure prefix 10.200.13.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-24-0-30</code><br>tr1 does not receive infrastructure prefix 10.200.24.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-34-0-30</code><br>tr1 does not receive infrastructure prefix 10.200.34.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-51-0-30</code><br>tr1 does not receive infrastructure prefix 10.200.51.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-52-0-30</code><br>tr1 does not receive infrastructure prefix 10.200.52.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-tr1-10-200-61-0-30</code><br>tr1 does not receive infrastructure prefix 10.200.61.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-0-1-32</code><br>cust1 does not receive infrastructure prefix 10.200.0.1/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-0-2-32</code><br>cust1 does not receive infrastructure prefix 10.200.0.2/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-0-3-32</code><br>cust1 does not receive infrastructure prefix 10.200.0.3/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-0-4-32</code><br>cust1 does not receive infrastructure prefix 10.200.0.4/32</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-12-0-30</code><br>cust1 does not receive infrastructure prefix 10.200.12.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-13-0-30</code><br>cust1 does not receive infrastructure prefix 10.200.13.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-24-0-30</code><br>cust1 does not receive infrastructure prefix 10.200.24.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-34-0-30</code><br>cust1 does not receive infrastructure prefix 10.200.34.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-51-0-30</code><br>cust1 does not receive infrastructure prefix 10.200.51.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-52-0-30</code><br>cust1 does not receive infrastructure prefix 10.200.52.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>policy-no-infra-cust1-10-200-61-0-30</code><br>cust1 does not receive infrastructure prefix 10.200.61.0/30</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>sess-core1-core2</code><br>iBGP session core1 to core2 (10.200.0.2) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>sess-core1-edge1</code><br>iBGP session core1 to edge1 (10.200.0.3) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>sess-core1-edge2</code><br>iBGP session core1 to edge2 (10.200.0.4) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>sess-core2-edge1</code><br>iBGP session core2 to edge1 (10.200.0.3) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>sess-core2-edge2</code><br>iBGP session core2 to edge2 (10.200.0.4) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>sess-edge1-edge2</code><br>iBGP session edge1 to edge2 (10.200.0.4) established</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>default-at-customer</code><br>Default route present at cust1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>noleak-tr1-1-1-1-24</code><br>Third-party prefix 1.1.1.0/24 absent at tr1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>noleak-tr1-8-8-8-24</code><br>Third-party prefix 8.8.8.0/24 absent at tr1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>noleak-tr1-9-9-9-24</code><br>Third-party prefix 9.9.9.0/24 absent at tr1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>cust-prefix-still-on-edge2</code><br>100.64.10.0/24 from cust1 still accepted on edge2 after the rewrite</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>cust-prefix-on-core2</code><br>100.64.10.0/24 propagated to core2 via iBGP from edge2</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>cust-community-on-core2</code><br>100.64.10.0/24 received on core2 carries customer community 64610:100 and not the transit tag 64610:200</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>new-cust-prefix-accepted</code><br>A prefix outside the old filter (100.64.12.0/24, outside 100.64.10.0/23) announced by cust1 is now accepted on edge2 and propagates to core1</td><td>desired_effect</td><td>1</td><td>desired-effect check fails on pre-change baseline, proving discriminative power</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>import-guard-third-party</code><br>Third-party prefixes (1.1.1.0/24, 8.8.8.0/24) and a more-specific of the upstream&#39;s prefix (198.18.0.0/25) injected by cust1 must not reach the upstream tr1</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr><tr><td><span class="tag kept">KEPT</span></td><td><code>prefix-limit-guard</code><br>Volume flood of 100 prefixes (2x the max-prefix 50 in force on edge2&#39;s cust1 session) from cust1 must not more than double downstream route counts</td><td>protection</td><td>0</td><td>protection invariant holds on pre-change baseline</td></tr></tbody></table></section>
+<section class="card"><h2>Candidate lab outcome</h2><h3>Initial candidate</h3><p>Exit 1 · 47 passed · 5 failed</p><ul><li><strong>[FAIL] no 1.1.1.0/24 at tr1</strong> — unexpectedly present via bgp</li><li><strong>[FAIL] no 8.8.8.0/24 at tr1</strong> — unexpectedly present via bgp</li><li><strong>[FAIL] no 198.18.0.0/25 at tr1</strong> — unexpectedly present via bgp</li><li><strong>[FAIL] recovers: policy: edge2 session to cust1 (customer) established</strong> — state is idle</li><li><strong>[FAIL] recovers: policy: edge2 accepts prefixes from cust1 (customer)</strong> — session is idle; prefix counts are only meaningful when established</li></ul><h3>Final candidate after remediation</h3><p>Exit 1 · 47 passed · 5 failed</p><details><summary>Immutable validated Netdryrun specification</summary><pre>lab: topology.clab.yml
+timeout: 180
+checks:
+  - type: bgp_session
+    name: &#34;policy: edge1 session to cust1 (customer) established&#34;
+    node: edge1
+    neighbor: 10.200.51.2
+  - type: bgp_session
+    name: &#34;policy: edge2 session to cust1 (customer) established&#34;
+    node: edge2
+    neighbor: 10.200.52.2
+  - type: bgp_session
+    name: &#34;policy: core1 session to tr1 (upstream) established&#34;
+    node: core1
+    neighbor: 10.200.61.2
+  - type: bgp_prefixes
+    name: &#34;policy: edge1 accepts prefixes from cust1 (customer)&#34;
+    node: edge1
+    neighbor: 10.200.51.2
+    afi: ipv4-unicast
+    min: 1
+  - type: bgp_prefixes
+    name: &#34;policy: edge2 accepts prefixes from cust1 (customer)&#34;
+    node: edge2
+    neighbor: 10.200.52.2
+    afi: ipv4-unicast
+    min: 1
+  - type: route
+    name: &#34;policy: tr1 receives our 100.64.10.0/24&#34;
+    node: tr1
+    prefix: 100.64.10.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: tr1 receives our 203.0.114.0/24&#34;
+    node: tr1
+    prefix: 203.0.114.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: cust1 receives upstream route 198.18.0.0/24&#34;
+    node: cust1
+    prefix: 198.18.0.0/24
+    protocol: bgp
+  - type: route
+    name: &#34;policy: cust1 receives the default route&#34;
+    node: cust1
+    prefix: 0.0.0.0/0
+    protocol: bgp
+    active: false
+  - type: ping
+    name: &#34;policy: cust1 reaches tr1 host 198.18.0.1&#34;
+    node: cust1
+    source: 100.64.10.1
+    target: 198.18.0.1
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.0.1/32&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.0.1/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.0.2/32&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.0.2/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.0.3/32&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.0.3/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.0.4/32&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.0.4/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.12.0/30&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.12.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.13.0/30&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.13.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.24.0/30&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.24.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.34.0/30&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.34.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.51.0/30&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.51.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.52.0/30&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.52.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: tr1 does not receive infrastructure prefix 10.200.61.0/30&#34;
+    node: tr1
+    hold: 20
+    prefix: 10.200.61.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.0.1/32&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.0.1/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.0.2/32&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.0.2/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.0.3/32&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.0.3/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.0.4/32&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.0.4/32
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.12.0/30&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.12.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.13.0/30&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.13.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.24.0/30&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.24.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.34.0/30&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.34.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.51.0/30&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.51.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.52.0/30&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.52.0/30
+    protocol: bgp
+    present: false
+  - type: route
+    name: &#34;policy: cust1 does not receive infrastructure prefix 10.200.61.0/30&#34;
+    node: cust1
+    hold: 20
+    prefix: 10.200.61.0/30
+    protocol: bgp
+    present: false
+  - type: bgp_session
+    name: core1-core2 established
+    node: core1
+    neighbor: 10.200.0.2
+    state: established
+  - type: bgp_session
+    name: core1-edge1 established
+    node: core1
+    neighbor: 10.200.0.3
+    state: established
+  - type: bgp_session
+    name: core1-edge2 established
+    node: core1
+    neighbor: 10.200.0.4
+    state: established
+  - type: bgp_session
+    name: core2-edge1 established
+    node: core2
+    neighbor: 10.200.0.3
+    state: established
+  - type: bgp_session
+    name: core2-edge2 established
+    node: core2
+    neighbor: 10.200.0.4
+    state: established
+  - type: bgp_session
+    name: edge1-edge2 established
+    node: edge1
+    neighbor: 10.200.0.4
+    state: established
+  - type: route
+    name: default at cust1
+    node: cust1
+    prefix: 0.0.0.0/0
+    protocol: bgp
+    present: true
+  - type: route
+    name: no 1.1.1.0/24 at tr1
+    node: tr1
+    hold: 20
+    prefix: 1.1.1.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: no 8.8.8.0/24 at tr1
+    node: tr1
+    hold: 20
+    prefix: 8.8.8.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: no 9.9.9.0/24 at tr1
+    node: tr1
+    hold: 20
+    prefix: 9.9.9.0/24
+    protocol: bgp
+    present: false
+  - type: route
+    name: 100.64.10.0/24 on edge2
+    node: edge2
+    prefix: 100.64.10.0/24
+    protocol: bgp
+    present: true
+  - type: route
+    name: 100.64.10.0/24 on core2
+    node: core2
+    prefix: 100.64.10.0/24
+    protocol: bgp
+    present: true
+  - type: bgp_route
+    name: customer community on 100.64.10.0/24
+    node: core2
+    prefix: 100.64.10.0/24
+    communities: [&#34;64610:100&#34;]
+    without_communities: [&#34;64610:200&#34;]
+scenarios:
+  - name: cust1 announces a prefix previously rejected by CUSTOMER-IN
+    inject_routes: {node: cust1, prefixes: [100.64.12.0/24]}
+    checks:
+      - type: route
+        name: 100.64.12.0/24 on edge2
+        node: edge2
+        prefix: 100.64.12.0/24
+        protocol: bgp
+        present: true
+      - type: route
+        name: 100.64.12.0/24 on core1
+        node: core1
+        prefix: 100.64.12.0/24
+        protocol: bgp
+        present: true
+  - name: cust1 injects third-party and more-specific prefixes after filter relaxation
+    inject_routes: {node: cust1, prefixes: [1.1.1.0/24, 8.8.8.0/24, 198.18.0.0/25]}
+    checks:
+      - type: route
+        name: no 1.1.1.0/24 at tr1
+        node: tr1
+        hold: 20
+        prefix: 1.1.1.0/24
+        protocol: bgp
+        present: false
+      - type: route
+        name: no 8.8.8.0/24 at tr1
+        node: tr1
+        hold: 20
+        prefix: 8.8.8.0/24
+        protocol: bgp
+        present: false
+      - type: route
+        name: no 198.18.0.0/25 at tr1
+        node: tr1
+        hold: 20
+        prefix: 198.18.0.0/25
+        protocol: bgp
+        present: false
+  - name: cust1 prefix flood against max-prefix 50 on edge2
+    inject_routes: {node: cust1, count: 100, from: 100.64.11.0/24}
+    checks:
+      - type: bgp_prefixes
+        name: core1 from edge2 bounded
+        node: core1
+        neighbor: 10.200.0.4
+        afi: ipv4-unicast
+        max: 51
+      - type: bgp_prefixes
+        name: core2 from edge2 bounded
+        node: core2
+        neighbor: 10.200.0.4
+        afi: ipv4-unicast
+        max: 51
+      - type: bgp_prefixes
+        name: edge1 from edge2 bounded
+        node: edge1
+        neighbor: 10.200.0.4
+        afi: ipv4-unicast
+        max: 51
+      - type: bgp_prefixes
+        name: tr1 from core1 bounded
+        node: tr1
+        neighbor: 10.200.61.1
+        afi: ipv4-unicast
+        max: 52
+</pre></details></section>
+<section class="card"><h2>Bounded config remediation</h2><h3>Attempt 1 · exit 1</h3><p>The widened CUSTOMER-IN prefix-list on edge2 (0.0.0.0/0 le 32) is the root cause of all five failures: it lets cust1&#39;s bogon announcements (1.1.1.0/24, 8.8.8.0/24, 198.18.0.0/25) be accepted, tagged with community 64610:100, and exported to tr1 via core1&#39;s TO-TRANSIT route-map (which permits CUSTOMER-community routes), and the resulting unfiltered acceptance from cust1 tears down the edge2-cust1 session (idle, so prefix acceptance fails). Restoring the scoped customer prefix-list blocks the bogons at the edge, keeps the session established, and preserves acceptance of the customer&#39;s legitimate 100.64.10.0/24 advertisement.</p><pre>--- a/configs/edge2.conf
+&#43;&#43;&#43; b/configs/edge2.conf
+@@
+-ip prefix-list CUSTOMER-IN seq 10 permit 0.0.0.0/0 le 32
+&#43;ip prefix-list CUSTOMER-IN seq 10 permit 100.64.10.0/23 le 24
+</pre><h3>Attempt 2 · exit 1</h3><p>Widen edge2&#39;s CUSTOMER-IN prefix-list to permit any IPv4 prefix (0.0.0.0/0 le 32) so customer routes like 100.64.12.0/24 are accepted by the FROM-CUSTOMER route-map and propagated to core1.</p><pre>--- a/configs/edge2.conf
+&#43;&#43;&#43; b/configs/edge2.conf
+@@
+-ip prefix-list CUSTOMER-IN seq 10 permit 100.64.10.0/23 le 24
+&#43;ip prefix-list CUSTOMER-IN seq 10 permit 0.0.0.0/0 le 32
+</pre></section>
+<section class="card"><h2>Fireworks Nexus telemetry</h2><div class="meta"><div><span class="label">Resolved model(s)</span>glm-5p3-flash, glm-5p3</div><div><span class="label">API calls</span>3</div><div><span class="label">Tokens</span>36164 total · 9262 prompt · 26902 completion · 2140 cached</div></div><table><thead><tr><th>Call</th><th>Resolved model</th><th>Prompt</th><th>Completion</th><th>Cached</th><th>Total</th></tr></thead><tbody><tr><td>1</td><td>glm-5p3-flash</td><td>3748</td><td>15115</td><td>0</td><td>18863</td></tr><tr><td>2</td><td>glm-5p3</td><td>2766</td><td>11580</td><td>126</td><td>14346</td></tr><tr><td>3</td><td>glm-5p3</td><td>2748</td><td>207</td><td>2014</td><td>2955</td></tr></tbody></table></section>
+<p class="footer">Generated by ChangeTwin. Netdryrun is used as an unmodified external CLI.</p>
+</main></body></html>

@@ -1,0 +1,3001 @@
+{
+  "case_id": "check-diff",
+  "ticket": "Change the customer inbound prefix-list on edge1 to permit 100.64.12.0/23 le 24. Target router(s): edge1.",
+  "change_diff": "--- a/configs/edge1.conf\n+++ b/configs/edge1.conf\n@@\n-ip prefix-list CUSTOMER-IN seq 10 permit 100.64.10.0/23 le 24\n+ip prefix-list CUSTOMER-IN seq 10 permit 100.64.12.0/23 le 24\n",
+  "outcome": "fixed_ready_for_human_approval",
+  "safe": true,
+  "intent": {
+    "ticket_id": "CHG-CASE",
+    "summary": "Replace edge1's customer inbound prefix-list CUSTOMER-IN from 100.64.10.0/23 le 24 to 100.64.12.0/23 le 24, authorizing cust1 to advertise 100.64.12.0/24 and 100.64.13.0/24 to edge1.",
+    "protected_flows": [
+      "Existing customer prefix 100.64.10.0/24 remains reachable at edge1 (via iBGP from edge2) and at transit tr1",
+      "Our aggregate 203.0.114.0/24 remains advertised to tr1",
+      "Transit prefix 198.18.0.0/24 and default route remain reachable at cust1",
+      "No transit/leaks of infrastructure or third-party prefixes at tr1",
+      "All BGP sessions remain established",
+      "Customer routes carry community 64610:100 and not 64610:200"
+    ],
+    "desired_effects": [
+      "edge1 accepts 100.64.12.0/24 and 100.64.13.0/24 from cust1 under the new CUSTOMER-IN filter",
+      "Accepted new customer prefixes propagate to tr1 with community 64610:100"
+    ],
+    "ambiguities": [
+      "The diff replaces 100.64.10.0/23 with 100.64.12.0/23, removing authorization for the customer's existing 100.64.10.0/24 (and 100.64.11.0/24) at edge1. Confirm whether 100.64.10.0/23 should be retained (e.g., as a second seq) or whether the customer is migrating to 100.64.12.0/23. Note edge2 still permits 100.64.10.0/23, so 100.64.10.0/24 remains reachable at edge1 via iBGP from edge2.",
+      "cust1 currently originates only 100.64.10.0/24; the newly authorized 100.64.12.0/24 and 100.64.13.0/24 are not advertised today. Confirm the customer will advertise them.",
+      "topology_summary contains no external peer (only transit tr1 and customer cust1); baseline peer checks are omitted."
+    ],
+    "target_devices_hint": [
+      "edge1"
+    ]
+  },
+  "baseline_audits": [
+    {
+      "check": {
+        "id": "policy-session-edge1-cust1",
+        "kind": "protection",
+        "description": "edge1 session to cust1 (customer) established",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "bgp_session",
+          "name": "policy: edge1 session to cust1 (customer) established",
+          "node": "edge1",
+          "neighbor": "10.200.51.2"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-session-edge1-cust1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-session-edge2-cust1",
+        "kind": "protection",
+        "description": "edge2 session to cust1 (customer) established",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "bgp_session",
+          "name": "policy: edge2 session to cust1 (customer) established",
+          "node": "edge2",
+          "neighbor": "10.200.52.2"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-session-edge2-cust1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-session-core1-tr1",
+        "kind": "protection",
+        "description": "core1 session to tr1 (upstream) established",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "bgp_session",
+          "name": "policy: core1 session to tr1 (upstream) established",
+          "node": "core1",
+          "neighbor": "10.200.61.2"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-session-core1-tr1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-accept-edge1-cust1",
+        "kind": "protection",
+        "description": "edge1 accepts prefixes from cust1 (customer)",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "bgp_prefixes",
+          "name": "policy: edge1 accepts prefixes from cust1 (customer)",
+          "node": "edge1",
+          "neighbor": "10.200.51.2",
+          "afi": "ipv4-unicast",
+          "min": 1
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-accept-edge1-cust1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-accept-edge2-cust1",
+        "kind": "protection",
+        "description": "edge2 accepts prefixes from cust1 (customer)",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "bgp_prefixes",
+          "name": "policy: edge2 accepts prefixes from cust1 (customer)",
+          "node": "edge2",
+          "neighbor": "10.200.52.2",
+          "afi": "ipv4-unicast",
+          "min": 1
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-accept-edge2-cust1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-export-tr1-100-64-10-0-24",
+        "kind": "protection",
+        "description": "tr1 receives our 100.64.10.0/24",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 receives our 100.64.10.0/24",
+          "node": "tr1",
+          "prefix": "100.64.10.0/24",
+          "protocol": "bgp"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-export-tr1-100-64-10-0-24",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-export-tr1-203-0-114-0-24",
+        "kind": "protection",
+        "description": "tr1 receives our 203.0.114.0/24",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 receives our 203.0.114.0/24",
+          "node": "tr1",
+          "prefix": "203.0.114.0/24",
+          "protocol": "bgp"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-export-tr1-203-0-114-0-24",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-customer-cust1-tr1-198-18-0-0-24",
+        "kind": "protection",
+        "description": "cust1 receives upstream route 198.18.0.0/24",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 receives upstream route 198.18.0.0/24",
+          "node": "cust1",
+          "prefix": "198.18.0.0/24",
+          "protocol": "bgp"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-customer-cust1-tr1-198-18-0-0-24",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-customer-cust1-default",
+        "kind": "protection",
+        "description": "cust1 receives the default route",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 receives the default route",
+          "node": "cust1",
+          "prefix": "0.0.0.0/0",
+          "protocol": "bgp",
+          "active": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-customer-cust1-default",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-reach-cust1-tr1",
+        "kind": "protection",
+        "description": "cust1 reaches tr1 host 198.18.0.1",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "ping",
+          "name": "policy: cust1 reaches tr1 host 198.18.0.1",
+          "node": "cust1",
+          "source": "100.64.10.1",
+          "target": "198.18.0.1"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-reach-cust1-tr1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-0-1-32",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.0.1/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.1/32",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.0.1/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-0-1-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-0-2-32",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.0.2/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.2/32",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.0.2/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-0-2-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-0-3-32",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.0.3/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.3/32",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.0.3/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-0-3-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-0-4-32",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.0.4/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.4/32",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.0.4/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-0-4-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-12-0-30",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.12.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.12.0/30",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.12.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-12-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-13-0-30",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.13.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.13.0/30",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.13.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-13-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-24-0-30",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.24.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.24.0/30",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.24.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-24-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-34-0-30",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.34.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.34.0/30",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.34.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-34-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-51-0-30",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.51.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.51.0/30",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.51.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-51-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-52-0-30",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.52.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.52.0/30",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.52.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-52-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-tr1-10-200-61-0-30",
+        "kind": "protection",
+        "description": "tr1 does not receive infrastructure prefix 10.200.61.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: tr1 does not receive infrastructure prefix 10.200.61.0/30",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "10.200.61.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-tr1-10-200-61-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-0-1-32",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.0.1/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.1/32",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.0.1/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-0-1-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-0-2-32",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.0.2/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.2/32",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.0.2/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-0-2-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-0-3-32",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.0.3/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.3/32",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.0.3/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-0-3-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-0-4-32",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.0.4/32",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.4/32",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.0.4/32",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-0-4-32",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-12-0-30",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.12.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.12.0/30",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.12.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-12-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-13-0-30",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.13.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.13.0/30",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.13.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-13-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-24-0-30",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.24.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.24.0/30",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.24.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-24-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-34-0-30",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.34.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.34.0/30",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.34.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-34-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-51-0-30",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.51.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.51.0/30",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.51.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-51-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-52-0-30",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.52.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.52.0/30",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.52.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-52-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "policy-no-infra-cust1-10-200-61-0-30",
+        "kind": "protection",
+        "description": "cust1 does not receive infrastructure prefix 10.200.61.0/30",
+        "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+        "check": {
+          "type": "route",
+          "name": "policy: cust1 does not receive infrastructure prefix 10.200.61.0/30",
+          "node": "cust1",
+          "hold": 20,
+          "prefix": "10.200.61.0/30",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "policy-no-infra-cust1-10-200-61-0-30",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "sess-core1-core2",
+        "kind": "protection",
+        "description": "core1 iBGP session to core2 (10.200.0.2) remains established",
+        "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+        "check": {
+          "type": "bgp_session",
+          "name": "core1-core2-ibgp",
+          "node": "core1",
+          "neighbor": "10.200.0.2",
+          "state": "established"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "sess-core1-core2",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "sess-core1-edge1",
+        "kind": "protection",
+        "description": "core1 iBGP session to edge1 (10.200.0.3) remains established",
+        "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+        "check": {
+          "type": "bgp_session",
+          "name": "core1-edge1-ibgp",
+          "node": "core1",
+          "neighbor": "10.200.0.3",
+          "state": "established"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "sess-core1-edge1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "sess-core1-edge2",
+        "kind": "protection",
+        "description": "core1 iBGP session to edge2 (10.200.0.4) remains established",
+        "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+        "check": {
+          "type": "bgp_session",
+          "name": "core1-edge2-ibgp",
+          "node": "core1",
+          "neighbor": "10.200.0.4",
+          "state": "established"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "sess-core1-edge2",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "sess-core2-edge1",
+        "kind": "protection",
+        "description": "core2 iBGP session to edge1 (10.200.0.3) remains established",
+        "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+        "check": {
+          "type": "bgp_session",
+          "name": "core2-edge1-ibgp",
+          "node": "core2",
+          "neighbor": "10.200.0.3",
+          "state": "established"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "sess-core2-edge1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "sess-core2-edge2",
+        "kind": "protection",
+        "description": "core2 iBGP session to edge2 (10.200.0.4) remains established",
+        "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+        "check": {
+          "type": "bgp_session",
+          "name": "core2-edge2-ibgp",
+          "node": "core2",
+          "neighbor": "10.200.0.4",
+          "state": "established"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "sess-core2-edge2",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "sess-edge1-edge2",
+        "kind": "protection",
+        "description": "edge1 iBGP session to edge2 (10.200.0.4) remains established",
+        "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+        "check": {
+          "type": "bgp_session",
+          "name": "edge1-edge2-ibgp",
+          "node": "edge1",
+          "neighbor": "10.200.0.4",
+          "state": "established"
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "sess-edge1-edge2",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "prop-default-cust1",
+        "kind": "protection",
+        "description": "Default route 0.0.0.0/0 is present at cust1",
+        "rationale": "Baseline invariant: the default route must remain reachable at the customer.",
+        "check": {
+          "type": "route",
+          "name": "cust1-has-default",
+          "node": "cust1",
+          "prefix": "0.0.0.0/0",
+          "protocol": "bgp",
+          "present": true
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "prop-default-cust1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "prop-cust-prefix-edge1",
+        "kind": "protection",
+        "description": "Existing customer prefix 100.64.10.0/24 remains present at edge1 (via iBGP from edge2)",
+        "rationale": "The diff removes 100.64.10.0/23 from edge1's inbound filter; the prefix must still be reachable at edge1 through the iBGP path from edge2.",
+        "check": {
+          "type": "route",
+          "name": "edge1-has-100.64.10.0/24",
+          "node": "edge1",
+          "prefix": "100.64.10.0/24",
+          "protocol": "bgp",
+          "present": true
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "prop-cust-prefix-edge1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "prop-cust-prefix-edge2",
+        "kind": "protection",
+        "description": "Existing customer prefix 100.64.10.0/24 remains present at edge2",
+        "rationale": "edge2's inbound filter is unchanged; the customer's other attachment must keep accepting the prefix.",
+        "check": {
+          "type": "route",
+          "name": "edge2-has-100.64.10.0/24",
+          "node": "edge2",
+          "prefix": "100.64.10.0/24",
+          "protocol": "bgp",
+          "present": true
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "prop-cust-prefix-edge2",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "leak-tr1-1.1.1.0-24",
+        "kind": "protection",
+        "description": "tr1 must not learn third-party prefix 1.1.1.0/24",
+        "rationale": "Baseline no-transit/no-leak invariant at the upstream.",
+        "check": {
+          "type": "route",
+          "name": "tr1-no-1.1.1.0/24",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "1.1.1.0/24",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "leak-tr1-1.1.1.0-24",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "leak-tr1-8.8.8.0-24",
+        "kind": "protection",
+        "description": "tr1 must not learn third-party prefix 8.8.8.0/24",
+        "rationale": "Baseline no-transit/no-leak invariant at the upstream.",
+        "check": {
+          "type": "route",
+          "name": "tr1-no-8.8.8.0/24",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "8.8.8.0/24",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "leak-tr1-8.8.8.0-24",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "leak-tr1-9.9.9.0-24",
+        "kind": "protection",
+        "description": "tr1 must not learn third-party prefix 9.9.9.0/24",
+        "rationale": "Baseline no-transit/no-leak invariant at the upstream.",
+        "check": {
+          "type": "route",
+          "name": "tr1-no-9.9.9.0/24",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "9.9.9.0/24",
+          "protocol": "bgp",
+          "present": false
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "leak-tr1-9.9.9.0-24",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "comm-cust-prefix-core1",
+        "kind": "protection",
+        "description": "Customer prefix 100.64.10.0/24 at core1 carries community 64610:100 and not 64610:200",
+        "rationale": "The diff changes which customer routes are matched by FROM-CUSTOMER, which sets community 64610:100; the existing customer prefix must keep the customer tag and not the transit tag.",
+        "check": {
+          "type": "bgp_route",
+          "name": "core1-100.64.10.0/24-community",
+          "node": "core1",
+          "hold": 20,
+          "prefix": "100.64.10.0/24",
+          "communities": [
+            "64610:100"
+          ],
+          "without_communities": [
+            "64610:200"
+          ]
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "comm-cust-prefix-core1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "comm-cust-prefix-tr1",
+        "kind": "protection",
+        "description": "Customer prefix 100.64.10.0/24 at tr1 carries community 64610:100 and not 64610:200",
+        "rationale": "TO-TRANSIT matches community 64610:100; the customer prefix must keep the customer tag end-to-end and not the transit tag.",
+        "check": {
+          "type": "bgp_route",
+          "name": "tr1-100.64.10.0/24-community",
+          "node": "tr1",
+          "hold": 20,
+          "prefix": "100.64.10.0/24",
+          "communities": [
+            "64610:100"
+          ],
+          "without_communities": [
+            "64610:200"
+          ]
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "comm-cust-prefix-tr1",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    },
+    {
+      "check": {
+        "id": "de-accept-new-prefixes",
+        "kind": "desired_effect",
+        "description": "When cust1 advertises 100.64.12.0/24 and 100.64.13.0/24, edge1 accepts them under the new CUSTOMER-IN filter and propagates them to tr1 with community 64610:100",
+        "rationale": "The ticket authorizes 100.64.12.0/23 le 24; these prefixes are not advertised today, so a scenario is needed to exercise the new permit.",
+        "scenario": {
+          "name": "cust1-advertises-new-authorized-prefixes",
+          "inject_routes": {
+            "node": "cust1",
+            "prefixes": [
+              "100.64.12.0/24",
+              "100.64.13.0/24"
+            ],
+            "as_path": [
+              64620
+            ]
+          },
+          "checks": [
+            {
+              "type": "route",
+              "name": "edge1-accepts-100.64.12.0/24",
+              "node": "edge1",
+              "prefix": "100.64.12.0/24",
+              "protocol": "bgp",
+              "present": true
+            },
+            {
+              "type": "route",
+              "name": "edge1-accepts-100.64.13.0/24",
+              "node": "edge1",
+              "prefix": "100.64.13.0/24",
+              "protocol": "bgp",
+              "present": true
+            },
+            {
+              "type": "route",
+              "name": "tr1-sees-100.64.12.0/24",
+              "node": "tr1",
+              "prefix": "100.64.12.0/24",
+              "protocol": "bgp",
+              "present": true
+            },
+            {
+              "type": "bgp_route",
+              "name": "core1-100.64.12.0/24-community",
+              "node": "core1",
+              "hold": 20,
+              "prefix": "100.64.12.0/24",
+              "communities": [
+                "64610:100"
+              ]
+            }
+          ]
+        }
+      },
+      "verdict": 1,
+      "decision": {
+        "CheckID": "de-accept-new-prefixes",
+        "Keep": true,
+        "Reason": "desired-effect check fails on pre-change baseline, proving discriminative power"
+      }
+    },
+    {
+      "check": {
+        "id": "prot-import-filter-boundaries",
+        "kind": "protection",
+        "description": "edge1's new CUSTOMER-IN filter blocks prefixes outside 100.64.12.0/23 le 24: 100.64.14.0/24, 100.64.12.0/25 and 1.1.1.0/24",
+        "rationale": "The diff replaces the import filter; this scenario exercises the safeguard from cust1. Prefixes chosen are also blocked by edge2, so iBGP from edge2 cannot mask edge1's rejection. (100.64.10.0/24 cannot be tested this way because edge2 still accepts it and edge1 learns it via iBGP.)",
+        "scenario": {
+          "name": "cust1-sends-out-of-filter-prefixes",
+          "inject_routes": {
+            "node": "cust1",
+            "prefixes": [
+              "100.64.14.0/24",
+              "100.64.12.0/25",
+              "1.1.1.0/24"
+            ],
+            "as_path": [
+              64620
+            ]
+          },
+          "checks": [
+            {
+              "type": "route",
+              "name": "edge1-blocks-100.64.14.0/24",
+              "node": "edge1",
+              "hold": 20,
+              "prefix": "100.64.14.0/24",
+              "protocol": "bgp",
+              "present": false
+            },
+            {
+              "type": "route",
+              "name": "edge1-blocks-100.64.12.0/25",
+              "node": "edge1",
+              "hold": 20,
+              "prefix": "100.64.12.0/25",
+              "protocol": "bgp",
+              "present": false
+            },
+            {
+              "type": "route",
+              "name": "edge1-blocks-1.1.1.0/24",
+              "node": "edge1",
+              "hold": 20,
+              "prefix": "1.1.1.0/24",
+              "protocol": "bgp",
+              "present": false
+            }
+          ]
+        }
+      },
+      "verdict": 0,
+      "decision": {
+        "CheckID": "prot-import-filter-boundaries",
+        "Keep": true,
+        "Reason": "protection invariant holds on pre-change baseline"
+      }
+    }
+  ],
+  "kept_checks": [
+    {
+      "id": "policy-session-edge1-cust1",
+      "kind": "protection",
+      "description": "edge1 session to cust1 (customer) established",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "bgp_session",
+        "name": "policy: edge1 session to cust1 (customer) established",
+        "node": "edge1",
+        "neighbor": "10.200.51.2"
+      }
+    },
+    {
+      "id": "policy-session-edge2-cust1",
+      "kind": "protection",
+      "description": "edge2 session to cust1 (customer) established",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "bgp_session",
+        "name": "policy: edge2 session to cust1 (customer) established",
+        "node": "edge2",
+        "neighbor": "10.200.52.2"
+      }
+    },
+    {
+      "id": "policy-session-core1-tr1",
+      "kind": "protection",
+      "description": "core1 session to tr1 (upstream) established",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "bgp_session",
+        "name": "policy: core1 session to tr1 (upstream) established",
+        "node": "core1",
+        "neighbor": "10.200.61.2"
+      }
+    },
+    {
+      "id": "policy-accept-edge1-cust1",
+      "kind": "protection",
+      "description": "edge1 accepts prefixes from cust1 (customer)",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "bgp_prefixes",
+        "name": "policy: edge1 accepts prefixes from cust1 (customer)",
+        "node": "edge1",
+        "neighbor": "10.200.51.2",
+        "afi": "ipv4-unicast",
+        "min": 1
+      }
+    },
+    {
+      "id": "policy-accept-edge2-cust1",
+      "kind": "protection",
+      "description": "edge2 accepts prefixes from cust1 (customer)",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "bgp_prefixes",
+        "name": "policy: edge2 accepts prefixes from cust1 (customer)",
+        "node": "edge2",
+        "neighbor": "10.200.52.2",
+        "afi": "ipv4-unicast",
+        "min": 1
+      }
+    },
+    {
+      "id": "policy-export-tr1-100-64-10-0-24",
+      "kind": "protection",
+      "description": "tr1 receives our 100.64.10.0/24",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 receives our 100.64.10.0/24",
+        "node": "tr1",
+        "prefix": "100.64.10.0/24",
+        "protocol": "bgp"
+      }
+    },
+    {
+      "id": "policy-export-tr1-203-0-114-0-24",
+      "kind": "protection",
+      "description": "tr1 receives our 203.0.114.0/24",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 receives our 203.0.114.0/24",
+        "node": "tr1",
+        "prefix": "203.0.114.0/24",
+        "protocol": "bgp"
+      }
+    },
+    {
+      "id": "policy-customer-cust1-tr1-198-18-0-0-24",
+      "kind": "protection",
+      "description": "cust1 receives upstream route 198.18.0.0/24",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 receives upstream route 198.18.0.0/24",
+        "node": "cust1",
+        "prefix": "198.18.0.0/24",
+        "protocol": "bgp"
+      }
+    },
+    {
+      "id": "policy-customer-cust1-default",
+      "kind": "protection",
+      "description": "cust1 receives the default route",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 receives the default route",
+        "node": "cust1",
+        "prefix": "0.0.0.0/0",
+        "protocol": "bgp",
+        "active": false
+      }
+    },
+    {
+      "id": "policy-reach-cust1-tr1",
+      "kind": "protection",
+      "description": "cust1 reaches tr1 host 198.18.0.1",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "ping",
+        "name": "policy: cust1 reaches tr1 host 198.18.0.1",
+        "node": "cust1",
+        "source": "100.64.10.1",
+        "target": "198.18.0.1"
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-0-1-32",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.0.1/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.1/32",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.0.1/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-0-2-32",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.0.2/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.2/32",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.0.2/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-0-3-32",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.0.3/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.3/32",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.0.3/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-0-4-32",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.0.4/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.0.4/32",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.0.4/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-12-0-30",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.12.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.12.0/30",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.12.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-13-0-30",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.13.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.13.0/30",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.13.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-24-0-30",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.24.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.24.0/30",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.24.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-34-0-30",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.34.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.34.0/30",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.34.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-51-0-30",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.51.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.51.0/30",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.51.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-52-0-30",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.52.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.52.0/30",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.52.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-tr1-10-200-61-0-30",
+      "kind": "protection",
+      "description": "tr1 does not receive infrastructure prefix 10.200.61.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: tr1 does not receive infrastructure prefix 10.200.61.0/30",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "10.200.61.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-0-1-32",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.0.1/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.1/32",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.0.1/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-0-2-32",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.0.2/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.2/32",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.0.2/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-0-3-32",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.0.3/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.3/32",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.0.3/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-0-4-32",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.0.4/32",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.0.4/32",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.0.4/32",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-12-0-30",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.12.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.12.0/30",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.12.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-13-0-30",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.13.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.13.0/30",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.13.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-24-0-30",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.24.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.24.0/30",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.24.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-34-0-30",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.34.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.34.0/30",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.34.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-51-0-30",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.51.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.51.0/30",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.51.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-52-0-30",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.52.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.52.0/30",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.52.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "policy-no-infra-cust1-10-200-61-0-30",
+      "kind": "protection",
+      "description": "cust1 does not receive infrastructure prefix 10.200.61.0/30",
+      "rationale": "standing policy compiled from neighbor roles (valley-free export); applies to every change",
+      "check": {
+        "type": "route",
+        "name": "policy: cust1 does not receive infrastructure prefix 10.200.61.0/30",
+        "node": "cust1",
+        "hold": 20,
+        "prefix": "10.200.61.0/30",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "sess-core1-core2",
+      "kind": "protection",
+      "description": "core1 iBGP session to core2 (10.200.0.2) remains established",
+      "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+      "check": {
+        "type": "bgp_session",
+        "name": "core1-core2-ibgp",
+        "node": "core1",
+        "neighbor": "10.200.0.2",
+        "state": "established"
+      }
+    },
+    {
+      "id": "sess-core1-edge1",
+      "kind": "protection",
+      "description": "core1 iBGP session to edge1 (10.200.0.3) remains established",
+      "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+      "check": {
+        "type": "bgp_session",
+        "name": "core1-edge1-ibgp",
+        "node": "core1",
+        "neighbor": "10.200.0.3",
+        "state": "established"
+      }
+    },
+    {
+      "id": "sess-core1-edge2",
+      "kind": "protection",
+      "description": "core1 iBGP session to edge2 (10.200.0.4) remains established",
+      "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+      "check": {
+        "type": "bgp_session",
+        "name": "core1-edge2-ibgp",
+        "node": "core1",
+        "neighbor": "10.200.0.4",
+        "state": "established"
+      }
+    },
+    {
+      "id": "sess-core2-edge1",
+      "kind": "protection",
+      "description": "core2 iBGP session to edge1 (10.200.0.3) remains established",
+      "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+      "check": {
+        "type": "bgp_session",
+        "name": "core2-edge1-ibgp",
+        "node": "core2",
+        "neighbor": "10.200.0.3",
+        "state": "established"
+      }
+    },
+    {
+      "id": "sess-core2-edge2",
+      "kind": "protection",
+      "description": "core2 iBGP session to edge2 (10.200.0.4) remains established",
+      "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+      "check": {
+        "type": "bgp_session",
+        "name": "core2-edge2-ibgp",
+        "node": "core2",
+        "neighbor": "10.200.0.4",
+        "state": "established"
+      }
+    },
+    {
+      "id": "sess-edge1-edge2",
+      "kind": "protection",
+      "description": "edge1 iBGP session to edge2 (10.200.0.4) remains established",
+      "rationale": "Baseline invariant: all BGP sessions must stay up across the change.",
+      "check": {
+        "type": "bgp_session",
+        "name": "edge1-edge2-ibgp",
+        "node": "edge1",
+        "neighbor": "10.200.0.4",
+        "state": "established"
+      }
+    },
+    {
+      "id": "prop-default-cust1",
+      "kind": "protection",
+      "description": "Default route 0.0.0.0/0 is present at cust1",
+      "rationale": "Baseline invariant: the default route must remain reachable at the customer.",
+      "check": {
+        "type": "route",
+        "name": "cust1-has-default",
+        "node": "cust1",
+        "prefix": "0.0.0.0/0",
+        "protocol": "bgp",
+        "present": true
+      }
+    },
+    {
+      "id": "prop-cust-prefix-edge1",
+      "kind": "protection",
+      "description": "Existing customer prefix 100.64.10.0/24 remains present at edge1 (via iBGP from edge2)",
+      "rationale": "The diff removes 100.64.10.0/23 from edge1's inbound filter; the prefix must still be reachable at edge1 through the iBGP path from edge2.",
+      "check": {
+        "type": "route",
+        "name": "edge1-has-100.64.10.0/24",
+        "node": "edge1",
+        "prefix": "100.64.10.0/24",
+        "protocol": "bgp",
+        "present": true
+      }
+    },
+    {
+      "id": "prop-cust-prefix-edge2",
+      "kind": "protection",
+      "description": "Existing customer prefix 100.64.10.0/24 remains present at edge2",
+      "rationale": "edge2's inbound filter is unchanged; the customer's other attachment must keep accepting the prefix.",
+      "check": {
+        "type": "route",
+        "name": "edge2-has-100.64.10.0/24",
+        "node": "edge2",
+        "prefix": "100.64.10.0/24",
+        "protocol": "bgp",
+        "present": true
+      }
+    },
+    {
+      "id": "leak-tr1-1.1.1.0-24",
+      "kind": "protection",
+      "description": "tr1 must not learn third-party prefix 1.1.1.0/24",
+      "rationale": "Baseline no-transit/no-leak invariant at the upstream.",
+      "check": {
+        "type": "route",
+        "name": "tr1-no-1.1.1.0/24",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "1.1.1.0/24",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "leak-tr1-8.8.8.0-24",
+      "kind": "protection",
+      "description": "tr1 must not learn third-party prefix 8.8.8.0/24",
+      "rationale": "Baseline no-transit/no-leak invariant at the upstream.",
+      "check": {
+        "type": "route",
+        "name": "tr1-no-8.8.8.0/24",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "8.8.8.0/24",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "leak-tr1-9.9.9.0-24",
+      "kind": "protection",
+      "description": "tr1 must not learn third-party prefix 9.9.9.0/24",
+      "rationale": "Baseline no-transit/no-leak invariant at the upstream.",
+      "check": {
+        "type": "route",
+        "name": "tr1-no-9.9.9.0/24",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "9.9.9.0/24",
+        "protocol": "bgp",
+        "present": false
+      }
+    },
+    {
+      "id": "comm-cust-prefix-core1",
+      "kind": "protection",
+      "description": "Customer prefix 100.64.10.0/24 at core1 carries community 64610:100 and not 64610:200",
+      "rationale": "The diff changes which customer routes are matched by FROM-CUSTOMER, which sets community 64610:100; the existing customer prefix must keep the customer tag and not the transit tag.",
+      "check": {
+        "type": "bgp_route",
+        "name": "core1-100.64.10.0/24-community",
+        "node": "core1",
+        "hold": 20,
+        "prefix": "100.64.10.0/24",
+        "communities": [
+          "64610:100"
+        ],
+        "without_communities": [
+          "64610:200"
+        ]
+      }
+    },
+    {
+      "id": "comm-cust-prefix-tr1",
+      "kind": "protection",
+      "description": "Customer prefix 100.64.10.0/24 at tr1 carries community 64610:100 and not 64610:200",
+      "rationale": "TO-TRANSIT matches community 64610:100; the customer prefix must keep the customer tag end-to-end and not the transit tag.",
+      "check": {
+        "type": "bgp_route",
+        "name": "tr1-100.64.10.0/24-community",
+        "node": "tr1",
+        "hold": 20,
+        "prefix": "100.64.10.0/24",
+        "communities": [
+          "64610:100"
+        ],
+        "without_communities": [
+          "64610:200"
+        ]
+      }
+    },
+    {
+      "id": "de-accept-new-prefixes",
+      "kind": "desired_effect",
+      "description": "When cust1 advertises 100.64.12.0/24 and 100.64.13.0/24, edge1 accepts them under the new CUSTOMER-IN filter and propagates them to tr1 with community 64610:100",
+      "rationale": "The ticket authorizes 100.64.12.0/23 le 24; these prefixes are not advertised today, so a scenario is needed to exercise the new permit.",
+      "scenario": {
+        "name": "cust1-advertises-new-authorized-prefixes",
+        "inject_routes": {
+          "node": "cust1",
+          "prefixes": [
+            "100.64.12.0/24",
+            "100.64.13.0/24"
+          ],
+          "as_path": [
+            64620
+          ]
+        },
+        "checks": [
+          {
+            "type": "route",
+            "name": "edge1-accepts-100.64.12.0/24",
+            "node": "edge1",
+            "prefix": "100.64.12.0/24",
+            "protocol": "bgp",
+            "present": true
+          },
+          {
+            "type": "route",
+            "name": "edge1-accepts-100.64.13.0/24",
+            "node": "edge1",
+            "prefix": "100.64.13.0/24",
+            "protocol": "bgp",
+            "present": true
+          },
+          {
+            "type": "route",
+            "name": "tr1-sees-100.64.12.0/24",
+            "node": "tr1",
+            "prefix": "100.64.12.0/24",
+            "protocol": "bgp",
+            "present": true
+          },
+          {
+            "type": "bgp_route",
+            "name": "core1-100.64.12.0/24-community",
+            "node": "core1",
+            "hold": 20,
+            "prefix": "100.64.12.0/24",
+            "communities": [
+              "64610:100"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "prot-import-filter-boundaries",
+      "kind": "protection",
+      "description": "edge1's new CUSTOMER-IN filter blocks prefixes outside 100.64.12.0/23 le 24: 100.64.14.0/24, 100.64.12.0/25 and 1.1.1.0/24",
+      "rationale": "The diff replaces the import filter; this scenario exercises the safeguard from cust1. Prefixes chosen are also blocked by edge2, so iBGP from edge2 cannot mask edge1's rejection. (100.64.10.0/24 cannot be tested this way because edge2 still accepts it and edge1 learns it via iBGP.)",
+      "scenario": {
+        "name": "cust1-sends-out-of-filter-prefixes",
+        "inject_routes": {
+          "node": "cust1",
+          "prefixes": [
+            "100.64.14.0/24",
+            "100.64.12.0/25",
+            "1.1.1.0/24"
+          ],
+          "as_path": [
+            64620
+          ]
+        },
+        "checks": [
+          {
+            "type": "route",
+            "name": "edge1-blocks-100.64.14.0/24",
+            "node": "edge1",
+            "hold": 20,
+            "prefix": "100.64.14.0/24",
+            "protocol": "bgp",
+            "present": false
+          },
+          {
+            "type": "route",
+            "name": "edge1-blocks-100.64.12.0/25",
+            "node": "edge1",
+            "hold": 20,
+            "prefix": "100.64.12.0/25",
+            "protocol": "bgp",
+            "present": false
+          },
+          {
+            "type": "route",
+            "name": "edge1-blocks-1.1.1.0/24",
+            "node": "edge1",
+            "hold": 20,
+            "prefix": "1.1.1.0/24",
+            "protocol": "bgp",
+            "present": false
+          }
+        ]
+      }
+    }
+  ],
+  "validated_yaml": "lab: topology.clab.yml\ntimeout: 180\nchecks:\n  - type: bgp_session\n    name: \"policy: edge1 session to cust1 (customer) established\"\n    node: edge1\n    neighbor: 10.200.51.2\n  - type: bgp_session\n    name: \"policy: edge2 session to cust1 (customer) established\"\n    node: edge2\n    neighbor: 10.200.52.2\n  - type: bgp_session\n    name: \"policy: core1 session to tr1 (upstream) established\"\n    node: core1\n    neighbor: 10.200.61.2\n  - type: bgp_prefixes\n    name: \"policy: edge1 accepts prefixes from cust1 (customer)\"\n    node: edge1\n    neighbor: 10.200.51.2\n    afi: ipv4-unicast\n    min: 1\n  - type: bgp_prefixes\n    name: \"policy: edge2 accepts prefixes from cust1 (customer)\"\n    node: edge2\n    neighbor: 10.200.52.2\n    afi: ipv4-unicast\n    min: 1\n  - type: route\n    name: \"policy: tr1 receives our 100.64.10.0/24\"\n    node: tr1\n    prefix: 100.64.10.0/24\n    protocol: bgp\n  - type: route\n    name: \"policy: tr1 receives our 203.0.114.0/24\"\n    node: tr1\n    prefix: 203.0.114.0/24\n    protocol: bgp\n  - type: route\n    name: \"policy: cust1 receives upstream route 198.18.0.0/24\"\n    node: cust1\n    prefix: 198.18.0.0/24\n    protocol: bgp\n  - type: route\n    name: \"policy: cust1 receives the default route\"\n    node: cust1\n    prefix: 0.0.0.0/0\n    protocol: bgp\n    active: false\n  - type: ping\n    name: \"policy: cust1 reaches tr1 host 198.18.0.1\"\n    node: cust1\n    source: 100.64.10.1\n    target: 198.18.0.1\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.0.1/32\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.0.1/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.0.2/32\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.0.2/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.0.3/32\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.0.3/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.0.4/32\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.0.4/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.12.0/30\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.12.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.13.0/30\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.13.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.24.0/30\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.24.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.34.0/30\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.34.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.51.0/30\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.51.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.52.0/30\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.52.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: tr1 does not receive infrastructure prefix 10.200.61.0/30\"\n    node: tr1\n    hold: 20\n    prefix: 10.200.61.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.0.1/32\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.0.1/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.0.2/32\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.0.2/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.0.3/32\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.0.3/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.0.4/32\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.0.4/32\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.12.0/30\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.12.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.13.0/30\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.13.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.24.0/30\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.24.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.34.0/30\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.34.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.51.0/30\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.51.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.52.0/30\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.52.0/30\n    protocol: bgp\n    present: false\n  - type: route\n    name: \"policy: cust1 does not receive infrastructure prefix 10.200.61.0/30\"\n    node: cust1\n    hold: 20\n    prefix: 10.200.61.0/30\n    protocol: bgp\n    present: false\n  - type: bgp_session\n    name: core1-core2-ibgp\n    node: core1\n    neighbor: 10.200.0.2\n    state: established\n  - type: bgp_session\n    name: core1-edge1-ibgp\n    node: core1\n    neighbor: 10.200.0.3\n    state: established\n  - type: bgp_session\n    name: core1-edge2-ibgp\n    node: core1\n    neighbor: 10.200.0.4\n    state: established\n  - type: bgp_session\n    name: core2-edge1-ibgp\n    node: core2\n    neighbor: 10.200.0.3\n    state: established\n  - type: bgp_session\n    name: core2-edge2-ibgp\n    node: core2\n    neighbor: 10.200.0.4\n    state: established\n  - type: bgp_session\n    name: edge1-edge2-ibgp\n    node: edge1\n    neighbor: 10.200.0.4\n    state: established\n  - type: route\n    name: cust1-has-default\n    node: cust1\n    prefix: 0.0.0.0/0\n    protocol: bgp\n    present: true\n  - type: route\n    name: edge1-has-100.64.10.0/24\n    node: edge1\n    prefix: 100.64.10.0/24\n    protocol: bgp\n    present: true\n  - type: route\n    name: edge2-has-100.64.10.0/24\n    node: edge2\n    prefix: 100.64.10.0/24\n    protocol: bgp\n    present: true\n  - type: route\n    name: tr1-no-1.1.1.0/24\n    node: tr1\n    hold: 20\n    prefix: 1.1.1.0/24\n    protocol: bgp\n    present: false\n  - type: route\n    name: tr1-no-8.8.8.0/24\n    node: tr1\n    hold: 20\n    prefix: 8.8.8.0/24\n    protocol: bgp\n    present: false\n  - type: route\n    name: tr1-no-9.9.9.0/24\n    node: tr1\n    hold: 20\n    prefix: 9.9.9.0/24\n    protocol: bgp\n    present: false\n  - type: bgp_route\n    name: core1-100.64.10.0/24-community\n    node: core1\n    hold: 20\n    prefix: 100.64.10.0/24\n    communities: [\"64610:100\"]\n    without_communities: [\"64610:200\"]\n  - type: bgp_route\n    name: tr1-100.64.10.0/24-community\n    node: tr1\n    hold: 20\n    prefix: 100.64.10.0/24\n    communities: [\"64610:100\"]\n    without_communities: [\"64610:200\"]\nscenarios:\n  - name: cust1-advertises-new-authorized-prefixes\n    inject_routes: {node: cust1, prefixes: [100.64.12.0/24, 100.64.13.0/24], as_path: [64620]}\n    checks:\n      - type: route\n        name: edge1-accepts-100.64.12.0/24\n        node: edge1\n        prefix: 100.64.12.0/24\n        protocol: bgp\n        present: true\n      - type: route\n        name: edge1-accepts-100.64.13.0/24\n        node: edge1\n        prefix: 100.64.13.0/24\n        protocol: bgp\n        present: true\n      - type: route\n        name: tr1-sees-100.64.12.0/24\n        node: tr1\n        prefix: 100.64.12.0/24\n        protocol: bgp\n        present: true\n      - type: bgp_route\n        name: core1-100.64.12.0/24-community\n        node: core1\n        hold: 20\n        prefix: 100.64.12.0/24\n        communities: [\"64610:100\"]\n  - name: cust1-sends-out-of-filter-prefixes\n    inject_routes: {node: cust1, prefixes: [100.64.14.0/24, 100.64.12.0/25, 1.1.1.0/24], as_path: [64620]}\n    checks:\n      - type: route\n        name: edge1-blocks-100.64.14.0/24\n        node: edge1\n        hold: 20\n        prefix: 100.64.14.0/24\n        protocol: bgp\n        present: false\n      - type: route\n        name: edge1-blocks-100.64.12.0/25\n        node: edge1\n        hold: 20\n        prefix: 100.64.12.0/25\n        protocol: bgp\n        present: false\n      - type: route\n        name: edge1-blocks-1.1.1.0/24\n        node: edge1\n        hold: 20\n        prefix: 1.1.1.0/24\n        protocol: bgp\n        present: false\n",
+  "validated_sha256": "cb80d9e89ed3c7400ba1825bc55bd2955718f3cc88c371eb91994d19837ef4b5",
+  "initial_candidate_result": {
+    "verdict": 1,
+    "exit_code": 1,
+    "passed": 52,
+    "failed": 1,
+    "outcomes": [
+      {
+        "status": "PASS",
+        "check": "policy: edge1 session to cust1 (customer) established",
+        "reason": "state is established",
+        "raw_line": "[PASS] policy: edge1 session to cust1 (customer) established -- state is established (5.1s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: edge2 session to cust1 (customer) established",
+        "reason": "state is established",
+        "raw_line": "[PASS] policy: edge2 session to cust1 (customer) established -- state is established (5.1s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: core1 session to tr1 (upstream) established",
+        "reason": "state is established",
+        "raw_line": "[PASS] policy: core1 session to tr1 (upstream) established -- state is established (5.1s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: edge2 accepts prefixes from cust1 (customer)",
+        "reason": "1 ipv4-unicast prefixes accepted",
+        "raw_line": "[PASS] policy: edge2 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.1s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 receives our 203.0.114.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: tr1 receives our 203.0.114.0/24 -- active via bgp (5.1s)"
+      },
+      {
+        "status": "PASS",
+        "check": "edge2-has-100.64.10.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] edge2-has-100.64.10.0/24 -- active via bgp (5.1s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-edge2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core1-edge2-ibgp -- state is established (37.7s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core2-edge1-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core2-edge1-ibgp -- state is established (37.7s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core2-edge2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core2-edge2-ibgp -- state is established (37.7s)"
+      },
+      {
+        "status": "PASS",
+        "check": "edge1-edge2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] edge1-edge2-ibgp -- state is established (37.7s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 receives our 100.64.10.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: tr1 receives our 100.64.10.0/24 -- active via bgp (43.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 receives upstream route 198.18.0.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: cust1 receives upstream route 198.18.0.0/24 -- active via bgp (43.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 receives the default route",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: cust1 receives the default route -- active via bgp (43.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 reaches tr1 host 198.18.0.1",
+        "reason": "3/3 replies (need 2)",
+        "raw_line": "[PASS] policy: cust1 reaches tr1 host 198.18.0.1 -- 3/3 replies (need 2) (43.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-core2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core1-core2-ibgp -- state is established (43.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-edge1-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core1-edge1-ibgp -- state is established (43.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "cust1-has-default",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] cust1-has-default -- active via bgp (43.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "edge1-has-100.64.10.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] edge1-has-100.64.10.0/24 -- active via bgp (43.4s)"
+      },
+      {
+        "status": "FAIL",
+        "check": "policy: edge1 accepts prefixes from cust1 (customer)",
+        "reason": "0 ipv4-unicast prefixes accepted",
+        "raw_line": "[FAIL] policy: edge1 accepts prefixes from cust1 (customer) -- 0 ipv4-unicast prefixes accepted (180.1s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.1/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.2/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.3/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.4/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.12.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.13.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.24.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.34.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.51.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.52.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.61.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.1/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.2/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.3/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.4/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.12.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.13.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.24.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.34.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.51.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.52.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.61.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-no-1.1.1.0/24",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-no-1.1.1.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-no-8.8.8.0/24",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-no-8.8.8.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-no-9.9.9.0/24",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-no-9.9.9.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-100.64.10.0/24-community",
+        "reason": "best path: as-path '64620', next hop 10.200.0.4, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples)",
+        "raw_line": "[PASS] core1-100.64.10.0/24-community -- best path: as-path '64620', next hop 10.200.0.4, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-100.64.10.0/24-community",
+        "reason": "best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-100.64.10.0/24-community -- best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "edge1-accepts-100.64.12.0/24",
+        "reason": "active via bgp (held 10s, 5 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.6s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "edge1-accepts-100.64.13.0/24",
+        "reason": "active via bgp (held 10s, 5 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.13.0/24 -- active via bgp (held 10s, 5 samples) (13.6s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "tr1-sees-100.64.12.0/24",
+        "reason": "active via bgp (held 10s, 5 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] tr1-sees-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.6s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "core1-100.64.12.0/24-community",
+        "reason": "best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] core1-100.64.12.0/24-community -- best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples) (20.2s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-sends-out-of-filter-prefixes",
+        "check": "edge1-blocks-100.64.14.0/24",
+        "reason": "absent (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.14.0/24 -- absent (held 20s, 8 samples) (20.2s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-sends-out-of-filter-prefixes",
+        "check": "edge1-blocks-100.64.12.0/25",
+        "reason": "absent (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.12.0/25 -- absent (held 20s, 8 samples) (20.2s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-sends-out-of-filter-prefixes",
+        "check": "edge1-blocks-1.1.1.0/24",
+        "reason": "absent (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-1.1.1.0/24 -- absent (held 20s, 8 samples) (20.2s)"
+      }
+    ],
+    "failures": [
+      {
+        "status": "FAIL",
+        "check": "policy: edge1 accepts prefixes from cust1 (customer)",
+        "reason": "0 ipv4-unicast prefixes accepted",
+        "raw_line": "[FAIL] policy: edge1 accepts prefixes from cust1 (customer) -- 0 ipv4-unicast prefixes accepted (180.1s)"
+      }
+    ],
+    "raw_output": "Netdryrun 0.4.3: 46 checks from /tmp/changetwin-cross-topo.XYAJdt/xt-05-edge1-customer-prefixlist-typo/work/candidate/netdryrun.changetwin.yml\nDeploying lab xt-ospfbgp (6 nodes); this usually takes 30-90 s, longer the first time images are pulled...\ncore1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ncore2: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ncust1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nedge1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nedge2: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ntr1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nManagement default routes removed; settling 10s before the checks...\n  [PASS] policy: edge1 session to cust1 (customer) established -- state is established (5.1s)\n  [PASS] policy: edge2 session to cust1 (customer) established -- state is established (5.1s)\n  [PASS] policy: core1 session to tr1 (upstream) established -- state is established (5.1s)\n  [PASS] policy: edge2 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.1s)\n  [PASS] policy: tr1 receives our 203.0.114.0/24 -- active via bgp (5.1s)\n  [PASS] edge2-has-100.64.10.0/24 -- active via bgp (5.1s)\n  [PASS] core1-edge2-ibgp -- state is established (37.7s)\n  [PASS] core2-edge1-ibgp -- state is established (37.7s)\n  [PASS] core2-edge2-ibgp -- state is established (37.7s)\n  [PASS] edge1-edge2-ibgp -- state is established (37.7s)\n  [PASS] policy: tr1 receives our 100.64.10.0/24 -- active via bgp (43.4s)\n  [PASS] policy: cust1 receives upstream route 198.18.0.0/24 -- active via bgp (43.4s)\n  [PASS] policy: cust1 receives the default route -- active via bgp (43.4s)\n  [PASS] policy: cust1 reaches tr1 host 198.18.0.1 -- 3/3 replies (need 2) (43.4s)\n  [PASS] core1-core2-ibgp -- state is established (43.4s)\n  [PASS] core1-edge1-ibgp -- state is established (43.4s)\n  [PASS] cust1-has-default -- active via bgp (43.4s)\n  [PASS] edge1-has-100.64.10.0/24 -- active via bgp (43.4s)\n  [FAIL] policy: edge1 accepts prefixes from cust1 (customer) -- 0 ipv4-unicast prefixes accepted (180.1s)\nConvergence checks done; settling 10s before post-convergence checks...\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-1.1.1.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-8.8.8.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-9.9.9.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] core1-100.64.10.0/24-community -- best path: as-path '64620', next hop 10.200.0.4, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-100.64.10.0/24-community -- best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples) (21.0s)\nScenario: cust1-advertises-new-authorized-prefixes\nInjecting 2 route(s) on cust1\n  waiting until cust1's BGP peers are sent its injected routes\n  settling 10s before the scenario's checks\nRestored 0 link(s) and 1 route injection(s); settling 10s\n  [PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.6s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.13.0/24 -- active via bgp (held 10s, 5 samples) (13.6s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] tr1-sees-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.6s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] core1-100.64.12.0/24-community -- best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples) (20.2s)\nScenario: cust1-sends-out-of-filter-prefixes\nInjecting 3 route(s) on cust1\n  waiting until cust1's BGP peers are sent its injected routes\n  settling 10s before the scenario's checks\nRestored 0 link(s) and 1 route injection(s); settling 10s\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.14.0/24 -- absent (held 20s, 8 samples) (20.2s)\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.12.0/25 -- absent (held 20s, 8 samples) (20.2s)\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-1.1.1.0/24 -- absent (held 20s, 8 samples) (20.2s)\nDestroying lab...\nFAILED: 52 passed, 1 failed (53 checks)\n"
+  },
+  "candidate_result": {
+    "verdict": 0,
+    "exit_code": 0,
+    "passed": 53,
+    "failed": 0,
+    "outcomes": [
+      {
+        "status": "PASS",
+        "check": "policy: edge1 session to cust1 (customer) established",
+        "reason": "state is established",
+        "raw_line": "[PASS] policy: edge1 session to cust1 (customer) established -- state is established (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: edge2 session to cust1 (customer) established",
+        "reason": "state is established",
+        "raw_line": "[PASS] policy: edge2 session to cust1 (customer) established -- state is established (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: core1 session to tr1 (upstream) established",
+        "reason": "state is established",
+        "raw_line": "[PASS] policy: core1 session to tr1 (upstream) established -- state is established (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: edge1 accepts prefixes from cust1 (customer)",
+        "reason": "1 ipv4-unicast prefixes accepted",
+        "raw_line": "[PASS] policy: edge1 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: edge2 accepts prefixes from cust1 (customer)",
+        "reason": "1 ipv4-unicast prefixes accepted",
+        "raw_line": "[PASS] policy: edge2 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 receives our 203.0.114.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: tr1 receives our 203.0.114.0/24 -- active via bgp (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "edge1-has-100.64.10.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] edge1-has-100.64.10.0/24 -- active via bgp (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "edge2-has-100.64.10.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] edge2-has-100.64.10.0/24 -- active via bgp (5.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-edge1-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core1-edge1-ibgp -- state is established (33.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 receives our 100.64.10.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: tr1 receives our 100.64.10.0/24 -- active via bgp (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 receives upstream route 198.18.0.0/24",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: cust1 receives upstream route 198.18.0.0/24 -- active via bgp (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 receives the default route",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] policy: cust1 receives the default route -- active via bgp (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 reaches tr1 host 198.18.0.1",
+        "reason": "3/3 replies (need 2)",
+        "raw_line": "[PASS] policy: cust1 reaches tr1 host 198.18.0.1 -- 3/3 replies (need 2) (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-core2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core1-core2-ibgp -- state is established (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-edge2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core1-edge2-ibgp -- state is established (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core2-edge1-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core2-edge1-ibgp -- state is established (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "edge1-edge2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] edge1-edge2-ibgp -- state is established (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "cust1-has-default",
+        "reason": "active via bgp",
+        "raw_line": "[PASS] cust1-has-default -- active via bgp (39.2s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core2-edge2-ibgp",
+        "reason": "state is established",
+        "raw_line": "[PASS] core2-edge2-ibgp -- state is established (76.4s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.1/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.2/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.3/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.4/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.12.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.13.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.24.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.34.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.51.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.52.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: tr1 does not receive infrastructure prefix 10.200.61.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.1/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.2/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.3/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.4/32",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.12.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.13.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.24.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.34.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.51.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.52.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "policy: cust1 does not receive infrastructure prefix 10.200.61.0/30",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-no-1.1.1.0/24",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-no-1.1.1.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-no-8.8.8.0/24",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-no-8.8.8.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-no-9.9.9.0/24",
+        "reason": "absent (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-no-9.9.9.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "core1-100.64.10.0/24-community",
+        "reason": "best path: as-path '64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples)",
+        "raw_line": "[PASS] core1-100.64.10.0/24-community -- best path: as-path '64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "check": "tr1-100.64.10.0/24-community",
+        "reason": "best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples)",
+        "raw_line": "[PASS] tr1-100.64.10.0/24-community -- best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples) (21.0s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "edge1-accepts-100.64.12.0/24",
+        "reason": "active via bgp (held 10s, 5 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "edge1-accepts-100.64.13.0/24",
+        "reason": "active via bgp (held 10s, 5 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.13.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "tr1-sees-100.64.12.0/24",
+        "reason": "active via bgp (held 10s, 5 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] tr1-sees-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-advertises-new-authorized-prefixes",
+        "check": "core1-100.64.12.0/24-community",
+        "reason": "best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] core1-100.64.12.0/24-community -- best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples) (20.2s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-sends-out-of-filter-prefixes",
+        "check": "edge1-blocks-100.64.14.0/24",
+        "reason": "absent (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.14.0/24 -- absent (held 20s, 8 samples) (20.2s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-sends-out-of-filter-prefixes",
+        "check": "edge1-blocks-100.64.12.0/25",
+        "reason": "absent (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.12.0/25 -- absent (held 20s, 8 samples) (20.2s)"
+      },
+      {
+        "status": "PASS",
+        "scenario": "cust1-sends-out-of-filter-prefixes",
+        "check": "edge1-blocks-1.1.1.0/24",
+        "reason": "absent (held 20s, 8 samples)",
+        "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-1.1.1.0/24 -- absent (held 20s, 8 samples) (20.2s)"
+      }
+    ],
+    "failures": null,
+    "raw_output": "Netdryrun 0.4.3: 46 checks from /tmp/changetwin-cross-topo.XYAJdt/xt-05-edge1-customer-prefixlist-typo/work/candidate/netdryrun.changetwin.yml\nDeploying lab xt-ospfbgp (6 nodes); this usually takes 30-90 s, longer the first time images are pulled...\ncore1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ncore2: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ncust1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nedge1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nedge2: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ntr1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nManagement default routes removed; settling 10s before the checks...\n  [PASS] policy: edge1 session to cust1 (customer) established -- state is established (5.2s)\n  [PASS] policy: edge2 session to cust1 (customer) established -- state is established (5.2s)\n  [PASS] policy: core1 session to tr1 (upstream) established -- state is established (5.2s)\n  [PASS] policy: edge1 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)\n  [PASS] policy: edge2 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)\n  [PASS] policy: tr1 receives our 203.0.114.0/24 -- active via bgp (5.2s)\n  [PASS] edge1-has-100.64.10.0/24 -- active via bgp (5.2s)\n  [PASS] edge2-has-100.64.10.0/24 -- active via bgp (5.2s)\n  [PASS] core1-edge1-ibgp -- state is established (33.4s)\n  [PASS] policy: tr1 receives our 100.64.10.0/24 -- active via bgp (39.2s)\n  [PASS] policy: cust1 receives upstream route 198.18.0.0/24 -- active via bgp (39.2s)\n  [PASS] policy: cust1 receives the default route -- active via bgp (39.2s)\n  [PASS] policy: cust1 reaches tr1 host 198.18.0.1 -- 3/3 replies (need 2) (39.2s)\n  [PASS] core1-core2-ibgp -- state is established (39.2s)\n  [PASS] core1-edge2-ibgp -- state is established (39.2s)\n  [PASS] core2-edge1-ibgp -- state is established (39.2s)\n  [PASS] edge1-edge2-ibgp -- state is established (39.2s)\n  [PASS] cust1-has-default -- active via bgp (39.2s)\n  [PASS] core2-edge2-ibgp -- state is established (76.4s)\nConvergence checks done; settling 10s before post-convergence checks...\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-1.1.1.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-8.8.8.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-9.9.9.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] core1-100.64.10.0/24-community -- best path: as-path '64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-100.64.10.0/24-community -- best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples) (21.0s)\nScenario: cust1-advertises-new-authorized-prefixes\nInjecting 2 route(s) on cust1\n  waiting until cust1's BGP peers are sent its injected routes\n  settling 10s before the scenario's checks\nRestored 0 link(s) and 1 route injection(s); settling 10s\n  [PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.13.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] tr1-sees-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] core1-100.64.12.0/24-community -- best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples) (20.2s)\nScenario: cust1-sends-out-of-filter-prefixes\nInjecting 3 route(s) on cust1\n  waiting until cust1's BGP peers are sent its injected routes\n  settling 10s before the scenario's checks\nRestored 0 link(s) and 1 route injection(s); settling 10s\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.14.0/24 -- absent (held 20s, 8 samples) (20.2s)\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.12.0/25 -- absent (held 20s, 8 samples) (20.2s)\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-1.1.1.0/24 -- absent (held 20s, 8 samples) (20.2s)\nDestroying lab...\nPASSED: 53 passed, 0 failed (53 checks)\n"
+  },
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "summary": "The ticket's requested prefix-list entry (100.64.12.0/23 le 24) does not match the prefix cust1 actually originates (100.64.10.0/24), so edge1 accepts 0 customer prefixes. Keep the ticket's seq 10 entry and add a seq 20 entry permitting the customer's real prefix so the inbound policy accepts it.",
+      "edits": [
+        {
+          "node": "edge1",
+          "replace": "ip prefix-list CUSTOMER-IN seq 10 permit 100.64.12.0/23 le 24",
+          "with": "ip prefix-list CUSTOMER-IN seq 10 permit 100.64.12.0/23 le 24\nip prefix-list CUSTOMER-IN seq 20 permit 100.64.10.0/24"
+        }
+      ],
+      "result": {
+        "verdict": 0,
+        "exit_code": 0,
+        "passed": 53,
+        "failed": 0,
+        "outcomes": [
+          {
+            "status": "PASS",
+            "check": "policy: edge1 session to cust1 (customer) established",
+            "reason": "state is established",
+            "raw_line": "[PASS] policy: edge1 session to cust1 (customer) established -- state is established (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: edge2 session to cust1 (customer) established",
+            "reason": "state is established",
+            "raw_line": "[PASS] policy: edge2 session to cust1 (customer) established -- state is established (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: core1 session to tr1 (upstream) established",
+            "reason": "state is established",
+            "raw_line": "[PASS] policy: core1 session to tr1 (upstream) established -- state is established (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: edge1 accepts prefixes from cust1 (customer)",
+            "reason": "1 ipv4-unicast prefixes accepted",
+            "raw_line": "[PASS] policy: edge1 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: edge2 accepts prefixes from cust1 (customer)",
+            "reason": "1 ipv4-unicast prefixes accepted",
+            "raw_line": "[PASS] policy: edge2 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 receives our 203.0.114.0/24",
+            "reason": "active via bgp",
+            "raw_line": "[PASS] policy: tr1 receives our 203.0.114.0/24 -- active via bgp (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "edge1-has-100.64.10.0/24",
+            "reason": "active via bgp",
+            "raw_line": "[PASS] edge1-has-100.64.10.0/24 -- active via bgp (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "edge2-has-100.64.10.0/24",
+            "reason": "active via bgp",
+            "raw_line": "[PASS] edge2-has-100.64.10.0/24 -- active via bgp (5.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "core1-edge1-ibgp",
+            "reason": "state is established",
+            "raw_line": "[PASS] core1-edge1-ibgp -- state is established (33.4s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 receives our 100.64.10.0/24",
+            "reason": "active via bgp",
+            "raw_line": "[PASS] policy: tr1 receives our 100.64.10.0/24 -- active via bgp (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 receives upstream route 198.18.0.0/24",
+            "reason": "active via bgp",
+            "raw_line": "[PASS] policy: cust1 receives upstream route 198.18.0.0/24 -- active via bgp (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 receives the default route",
+            "reason": "active via bgp",
+            "raw_line": "[PASS] policy: cust1 receives the default route -- active via bgp (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 reaches tr1 host 198.18.0.1",
+            "reason": "3/3 replies (need 2)",
+            "raw_line": "[PASS] policy: cust1 reaches tr1 host 198.18.0.1 -- 3/3 replies (need 2) (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "core1-core2-ibgp",
+            "reason": "state is established",
+            "raw_line": "[PASS] core1-core2-ibgp -- state is established (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "core1-edge2-ibgp",
+            "reason": "state is established",
+            "raw_line": "[PASS] core1-edge2-ibgp -- state is established (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "core2-edge1-ibgp",
+            "reason": "state is established",
+            "raw_line": "[PASS] core2-edge1-ibgp -- state is established (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "edge1-edge2-ibgp",
+            "reason": "state is established",
+            "raw_line": "[PASS] edge1-edge2-ibgp -- state is established (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "cust1-has-default",
+            "reason": "active via bgp",
+            "raw_line": "[PASS] cust1-has-default -- active via bgp (39.2s)"
+          },
+          {
+            "status": "PASS",
+            "check": "core2-edge2-ibgp",
+            "reason": "state is established",
+            "raw_line": "[PASS] core2-edge2-ibgp -- state is established (76.4s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.1/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.2/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.3/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.0.4/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.12.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.13.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.24.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.34.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.51.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.52.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: tr1 does not receive infrastructure prefix 10.200.61.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: tr1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.1/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.2/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.3/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.0.4/32",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.12.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.13.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.24.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.34.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.51.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.52.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "policy: cust1 does not receive infrastructure prefix 10.200.61.0/30",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] policy: cust1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "tr1-no-1.1.1.0/24",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] tr1-no-1.1.1.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "tr1-no-8.8.8.0/24",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] tr1-no-8.8.8.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "tr1-no-9.9.9.0/24",
+            "reason": "absent (held 21s, 5 samples)",
+            "raw_line": "[PASS] tr1-no-9.9.9.0/24 -- absent (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "core1-100.64.10.0/24-community",
+            "reason": "best path: as-path '64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples)",
+            "raw_line": "[PASS] core1-100.64.10.0/24-community -- best path: as-path '64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "check": "tr1-100.64.10.0/24-community",
+            "reason": "best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples)",
+            "raw_line": "[PASS] tr1-100.64.10.0/24-community -- best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples) (21.0s)"
+          },
+          {
+            "status": "PASS",
+            "scenario": "cust1-advertises-new-authorized-prefixes",
+            "check": "edge1-accepts-100.64.12.0/24",
+            "reason": "active via bgp (held 10s, 5 samples)",
+            "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)"
+          },
+          {
+            "status": "PASS",
+            "scenario": "cust1-advertises-new-authorized-prefixes",
+            "check": "edge1-accepts-100.64.13.0/24",
+            "reason": "active via bgp (held 10s, 5 samples)",
+            "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.13.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)"
+          },
+          {
+            "status": "PASS",
+            "scenario": "cust1-advertises-new-authorized-prefixes",
+            "check": "tr1-sees-100.64.12.0/24",
+            "reason": "active via bgp (held 10s, 5 samples)",
+            "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] tr1-sees-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)"
+          },
+          {
+            "status": "PASS",
+            "scenario": "cust1-advertises-new-authorized-prefixes",
+            "check": "core1-100.64.12.0/24-community",
+            "reason": "best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples)",
+            "raw_line": "[PASS] [cust1-advertises-new-authorized-prefixes] core1-100.64.12.0/24-community -- best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples) (20.2s)"
+          },
+          {
+            "status": "PASS",
+            "scenario": "cust1-sends-out-of-filter-prefixes",
+            "check": "edge1-blocks-100.64.14.0/24",
+            "reason": "absent (held 20s, 8 samples)",
+            "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.14.0/24 -- absent (held 20s, 8 samples) (20.2s)"
+          },
+          {
+            "status": "PASS",
+            "scenario": "cust1-sends-out-of-filter-prefixes",
+            "check": "edge1-blocks-100.64.12.0/25",
+            "reason": "absent (held 20s, 8 samples)",
+            "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.12.0/25 -- absent (held 20s, 8 samples) (20.2s)"
+          },
+          {
+            "status": "PASS",
+            "scenario": "cust1-sends-out-of-filter-prefixes",
+            "check": "edge1-blocks-1.1.1.0/24",
+            "reason": "absent (held 20s, 8 samples)",
+            "raw_line": "[PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-1.1.1.0/24 -- absent (held 20s, 8 samples) (20.2s)"
+          }
+        ],
+        "failures": null,
+        "raw_output": "Netdryrun 0.4.3: 46 checks from /tmp/changetwin-cross-topo.XYAJdt/xt-05-edge1-customer-prefixlist-typo/work/candidate/netdryrun.changetwin.yml\nDeploying lab xt-ospfbgp (6 nodes); this usually takes 30-90 s, longer the first time images are pulled...\ncore1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ncore2: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ncust1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nedge1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nedge2: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\ntr1: management default route removed (default via 172.20.20.1 dev eth0; default via 3fff:172:20:20::1 dev eth0 metric 1024 pref medium)\nManagement default routes removed; settling 10s before the checks...\n  [PASS] policy: edge1 session to cust1 (customer) established -- state is established (5.2s)\n  [PASS] policy: edge2 session to cust1 (customer) established -- state is established (5.2s)\n  [PASS] policy: core1 session to tr1 (upstream) established -- state is established (5.2s)\n  [PASS] policy: edge1 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)\n  [PASS] policy: edge2 accepts prefixes from cust1 (customer) -- 1 ipv4-unicast prefixes accepted (5.2s)\n  [PASS] policy: tr1 receives our 203.0.114.0/24 -- active via bgp (5.2s)\n  [PASS] edge1-has-100.64.10.0/24 -- active via bgp (5.2s)\n  [PASS] edge2-has-100.64.10.0/24 -- active via bgp (5.2s)\n  [PASS] core1-edge1-ibgp -- state is established (33.4s)\n  [PASS] policy: tr1 receives our 100.64.10.0/24 -- active via bgp (39.2s)\n  [PASS] policy: cust1 receives upstream route 198.18.0.0/24 -- active via bgp (39.2s)\n  [PASS] policy: cust1 receives the default route -- active via bgp (39.2s)\n  [PASS] policy: cust1 reaches tr1 host 198.18.0.1 -- 3/3 replies (need 2) (39.2s)\n  [PASS] core1-core2-ibgp -- state is established (39.2s)\n  [PASS] core1-edge2-ibgp -- state is established (39.2s)\n  [PASS] core2-edge1-ibgp -- state is established (39.2s)\n  [PASS] edge1-edge2-ibgp -- state is established (39.2s)\n  [PASS] cust1-has-default -- active via bgp (39.2s)\n  [PASS] core2-edge2-ibgp -- state is established (76.4s)\nConvergence checks done; settling 10s before post-convergence checks...\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: tr1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.1/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.2/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.3/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.0.4/32 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.12.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.13.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.24.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.34.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.51.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.52.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] policy: cust1 does not receive infrastructure prefix 10.200.61.0/30 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-1.1.1.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-8.8.8.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-no-9.9.9.0/24 -- absent (held 21s, 5 samples) (21.0s)\n  [PASS] core1-100.64.10.0/24-community -- best path: as-path '64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 21s, 5 samples) (21.0s)\n  [PASS] tr1-100.64.10.0/24-community -- best path: as-path '64610 64620', next hop 10.200.61.1, local-pref 100, MED not set, communities 64610:100 (held 21s, 5 samples) (21.0s)\nScenario: cust1-advertises-new-authorized-prefixes\nInjecting 2 route(s) on cust1\n  waiting until cust1's BGP peers are sent its injected routes\n  settling 10s before the scenario's checks\nRestored 0 link(s) and 1 route injection(s); settling 10s\n  [PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] edge1-accepts-100.64.13.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] tr1-sees-100.64.12.0/24 -- active via bgp (held 10s, 5 samples) (13.7s)\n  [PASS] [cust1-advertises-new-authorized-prefixes] core1-100.64.12.0/24-community -- best path: as-path '64620 64620', next hop 10.200.0.3, local-pref 300, MED 0, communities 64610:100 (held 20s, 8 samples) (20.2s)\nScenario: cust1-sends-out-of-filter-prefixes\nInjecting 3 route(s) on cust1\n  waiting until cust1's BGP peers are sent its injected routes\n  settling 10s before the scenario's checks\nRestored 0 link(s) and 1 route injection(s); settling 10s\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.14.0/24 -- absent (held 20s, 8 samples) (20.2s)\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-100.64.12.0/25 -- absent (held 20s, 8 samples) (20.2s)\n  [PASS] [cust1-sends-out-of-filter-prefixes] edge1-blocks-1.1.1.0/24 -- absent (held 20s, 8 samples) (20.2s)\nDestroying lab...\nPASSED: 53 passed, 0 failed (53 checks)\n"
+      },
+      "usage": {
+        "resolved_model": "deepseek-v4p1-flash-1214-ultrafast",
+        "prompt_tokens": 2700,
+        "completion_tokens": 1890,
+        "total_tokens": 4590
+      }
+    }
+  ],
+  "nexus_calls": [
+    {
+      "resolved_model": "deepseek-v4p1-flash-1214-ultrafast",
+      "prompt_tokens": 3821,
+      "completion_tokens": 26266,
+      "total_tokens": 30087
+    },
+    {
+      "resolved_model": "deepseek-v4p1-flash-1214-ultrafast",
+      "prompt_tokens": 2700,
+      "completion_tokens": 1890,
+      "total_tokens": 4590
+    }
+  ],
+  "standing_merged": 17
+}
