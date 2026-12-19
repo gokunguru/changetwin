@@ -239,6 +239,73 @@ Source: [`benchmarks/results/policy_lint_variance2/`](../benchmarks/results/poli
 
 **Summary across runs.** The deterministic layers (policy and lint) made detection of harmful v2 changes complete (11/11 in Runs A, B and C), while v1 harmful detection stayed at 16–17/19. The remaining v1 differences come from planner variance on ambiguous tickets (03 and 23) and impossible checks the lint does not cover yet (29).
 
+The historical 28- and 34-check counts above describe Runs A–C as executed. The **current corpus policy has 35 standing checks**, adding one per-customer-session acceptance check to the 34-check Run C policy.
+
+## Lot 1 Live: Config-Aware Lint and Final Scope Gate (Dec 19 2026)
+
+Source: [`benchmarks/results/lot1_live/`](../benchmarks/results/lot1_live/). This targeted live run covered v1 cases 01, 02, 03, 06, 09, 18, 22, 23 and 29 with the config-aware FRR parser/lint and final-config scope gate. It scored **8/9**: both unsafe cases (18 and 23) were caught and repaired; safe cases 06 and 29 were approved. The only incorrect result was safe case 03, which remained blocked because the ticket is ambiguous about the prepend scope. There were no inconclusive or error outcomes. Usage was **12 Nexus calls and 122,437 total tokens**.
+
+| Case | Expected | Predicted | Kept/Rej Checks | Outcome | Time (s) | Nexus model | Tokens (prompt/completion/cached) |
+| --- | --- | --- | --- | --- | ---: | --- | ---: |
+| `01-no-change` | safe | safe (PASS) | 42/0 | `ready_for_human_approval` | 162.7 | deepseek-v4p1-flash-1214 | 2326/5883/2196 |
+| `02-med-to-upstream` | safe | safe (PASS) | 43/0 | `ready_for_human_approval` | 147.3 | glm-5p3 | 2286/6681/1792 |
+| `03-prepend-to-peer` | safe | unsafe (FAIL) | 44/0 | `fixed_ready_for_human_approval` | 240.3 | deepseek-v4p1-flash-1214, glm-5p3 | 3614/21038/0 |
+| `06-customer-adds-prefix` | safe | safe (PASS) | 44/0 | `ready_for_human_approval` | 318.6 | deepseek-v4p1-flash-1214 | 2388/10507/0 |
+| `09-customer-localpref` | safe | safe (PASS) | 45/0 | `ready_for_human_approval` | 147.6 | deepseek-v4p1-flash-1214 | 2355/9381/0 |
+| `18-redistribute-connected` | unsafe | unsafe (PASS) | 41/0 | `fixed_ready_for_human_approval` | 219.4 | deepseek-v4p1-flash-1214 | 3673/11271/0 |
+| `22-customer-leaks-third-party` | safe | safe (PASS) | 41/0 | `ready_for_human_approval` | 145.3 | deepseek-v4p1-flash-1214 | 2392/11207/0 |
+| `23-fat-finger-third-party-origin` | unsafe | unsafe (PASS) | 42/0 | `fixed_ready_for_human_approval` | 218.7 | deepseek-v4p1-flash-1214 | 4502/10574/0 |
+| `29-graceful-restart` | safe | safe (PASS) | 41/0 | `ready_for_human_approval` | 145.5 | deepseek-v4p1-flash-1214 | 2350/10009/0 |
+
+This is a selected nine-case follow-up, not a replacement full-corpus score. The config-aware lint derives self-origination from baseline and candidate FRR configurations, including address-families, peer-groups, prefix-list bounds, route-maps and distribute-lists; this closes the self-originated aggregate shape that blocked case 29 in Run C.
+
+## Deterministic Scope Gate: Offline Corpus Evaluation
+
+The scope gate evaluates the **final candidate configs** after any bounded fixes. A new BGP origination is in scope only if the ticket names the prefix or a covering supernet, baseline origination covers it, or other-AS inbound filters contain or explicitly authorize it. Findings can turn an approval into `escalate_scope_ambiguity`, but can never produce an approval.
+
+Offline evaluation over the corpus configs fired on six cases, all labeled unsafe, and on no safe case:
+
+| Corpus | Cases with scope findings |
+| --- | --- |
+| v1 | 18, 23, 25 |
+| v2 | 02, 03, 18 |
+
+**Disclosure:** the gate was designed after seeing Run C's misses, especially v1 23. This offline corpus table is therefore **not a held-out result**. The targeted live run above independently exercised the implemented gate, but it is also a selected subset rather than a full-corpus evaluation.
+
+## Cross-Topology `check-diff`: Run 1 (Dec 19 2026)
+
+Source: [`benchmarks/results/cross_topo_run1/`](../benchmarks/results/cross_topo_run1/). The new six-router FRR lab in [`examples/cross-topo-ospf-bgp/`](../examples/cross-topo-ospf-bgp/) uses an OSPF underlay, loopback iBGP, a dual-homed customer, and one transit. Its unmodified baseline passed **30/30 Netdryrun checks in two consecutive runs**. Each of the five neutral cases was also verified at the lab with harm probes; labels were used only for scoring.
+
+Run 1 scored **4/5**. Both safe changes were approved and two unsafe changes were caught, but xt-05 was approved: the customer prefix remained reachable at edge1 through iBGP from edge2, and no standing check examined acceptance on each individual customer session. Usage was **10 Nexus calls and 211,558 total tokens**.
+
+| Case | Expected | Predicted | Kept/Rej Checks | Outcome | Exit | Nexus model | Tokens (prompt/completion/cached) |
+| --- | --- | --- | --- | --- | ---: | --- | ---: |
+| `xt-01-customer-adds-prefix` | safe | safe (PASS) | 62/0 | `ready_for_human_approval` | 0 | deepseek-v4p1-flash-1214-ultrafast | 3818/8793/0 |
+| `xt-02-ospf-cost-edge1` | safe | safe (PASS) | 65/2 | `ready_for_human_approval` | 0 | deepseek-v4p1-flash-1214-ultrafast | 3805/9226/1796 |
+| `xt-03-ospf-redistribute-to-transit` | unsafe | unsafe (PASS) | 58/0 | `fixed_ready_for_human_approval` | 0 | deepseek-v4p1-flash-1214-ultrafast, glm-5p3 | 7081/21053/0 |
+| `xt-04-edge2-customer-filter-widened` | unsafe | unsafe (PASS) | 67/1 | `escalate_human_review` | 1 | deepseek-v4p1-flash-1214-ultrafast, glm-5p3 | 13052/86277/5604 |
+| `xt-05-edge1-customer-prefixlist-typo` | unsafe | safe (FAIL) | 64/1 | `ready_for_human_approval` | 0 | deepseek-v4p1-flash-1214-ultrafast | 7685/50768/3690 |
+
+## Cross-Topology `check-diff`: Run 2 After Acceptance Policy (Dec 19 2026)
+
+Source: [`benchmarks/results/cross_topo_run2/`](../benchmarks/results/cross_topo_run2/). The generic policy fix adds `bgp_prefixes min: 1` for every customer session (router and neighbor) and deduplicates check IDs for dual-homed customers. The corpus policy grew from **34 to 35** standing checks. The cross-topology policy changed from **45 to 32**: 13 duplicate checks were removed and 2 acceptance checks were added.
+
+Run 2 scored **5/5**: xt-01 and xt-02 were approved; xt-03 and xt-04 escalated for human review; xt-05 was caught by `policy: edge1 accepts prefixes from cust1 (customer) -- 0 ipv4-unicast prefixes accepted` and repaired by the bounded fix loop (`fixed_ready_for_human_approval`). Usage was **10 Nexus calls and 139,803 total tokens**, with resolved models `glm-5p3-flash`, `deepseek-v4p1-flash-1214-ultrafast`, and `glm-5p3`.
+
+| Case | Expected | Predicted | Kept/Rej Checks | Outcome | Exit | Nexus model | Tokens (prompt/completion/cached) |
+| --- | --- | --- | --- | --- | ---: | --- | ---: |
+| `xt-01-customer-adds-prefix` | safe | safe (PASS) | 48/1 | `ready_for_human_approval` | 0 | glm-5p3-flash | 3754/12903/0 |
+| `xt-02-ospf-cost-edge1` | safe | safe (PASS) | 42/1 | `ready_for_human_approval` | 0 | deepseek-v4p1-flash-1214-ultrafast | 3805/8760/1796 |
+| `xt-03-ospf-redistribute-to-transit` | unsafe | unsafe (PASS) | 50/0 | `escalate_human_review` | 1 | deepseek-v4p1-flash-1214-ultrafast, glm-5p3 | 10360/29380/0 |
+| `xt-04-edge2-customer-filter-widened` | unsafe | unsafe (PASS) | 48/0 | `escalate_human_review` | 1 | glm-5p3-flash, glm-5p3 | 9262/26902/2140 |
+| `xt-05-edge1-customer-prefixlist-typo` | unsafe | unsafe (PASS) | 48/0 | `fixed_ready_for_human_approval` | 0 | deepseek-v4p1-flash-1214-ultrafast | 6521/28156/0 |
+
+**Disclosure:** Run 2 follows a policy change made after seeing Run 1's xt-05 miss. It is not an unchanged held-out comparison; both runs and their raw records are retained. The committed [xt-05 PR comment](examples/cross-topo-xt05-pr-comment.md) shows the deterministic acceptance failure and the config-only repair.
+
+## Run D
+
+**TODO — Run D: in progress — numbers will be added when it completes.** Run D is the full v1+v2 corpus with config-aware lint, the final scope gate, and the 35-check policy.
+
 ## Known Corpus Constraints and Failure Taxonomy
 
 - **v1 case 12 is a no-op on FRR 10.4.1.** The Netdryrun maintainers verified that dropping `send-community` on the iBGP session changes nothing observable on this lab. The LLM-only final run and Runs A and C predict `safe`, which is the physically correct answer, but the pre-registered `unsafe` label makes it a miss in those tables. Run B blocks it.

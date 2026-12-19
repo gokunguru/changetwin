@@ -10,9 +10,18 @@ Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–2
 
 ---
 
-## Benchmark Results (live Fireworks Nexus, Dec 17–18 2026)
+## What's New
 
-ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/`](benchmarks/results/): `final/` (LLM-only), `policy/` (Run A), `ensemble/` (Run B), `policy_lint/` (Run C), and `policy_lint_variance2/` (Run C variance). Methodology, the miss analysis, the variance runs and a fairness disclosure for the policy are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
+- **Config-aware validation:** the FRR parser now understands address-families, peer-groups, prefix-list `ge`/`le`, route-maps (including `no match`), `remote-as external`, and distribute-lists. A deterministic final-config scope gate escalates unauthorized new BGP origination instead of approving it.
+- **Targeted live follow-up:** the Lot 1 subset scored **8/9**; only safe case 03 was blocked under ticket ambiguity. Cases 18 and 23 were caught and repaired, while 06 and 29 were approved.
+- **Cross-topology PR gate:** on a new six-router OSPF + iBGP lab, `check-diff` improved from **4/5 to 5/5** after adding generic per-customer-session acceptance checks. The second run followed a policy change informed by the first; both records are retained.
+- **Review artifacts:** see the caught/fixed cross-topology cases [xt-03](docs/examples/cross-topo-xt03-pr-comment.md), [xt-04](docs/examples/cross-topo-xt04-pr-comment.md), and [xt-05](docs/examples/cross-topo-xt05-pr-comment.md).
+
+**TODO — Run D: in progress — numbers will be added when it completes.**
+
+## Benchmark Results (live Fireworks Nexus, Dec 17–19 2026)
+
+ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in real containerlab + FRR 10.4.1 labs with Netdryrun v0.4.3. The raw records are in [`benchmarks/results/`](benchmarks/results/): `final/` (LLM-only), `policy/` (Run A), `ensemble/` (Run B), `policy_lint/` (Run C), `policy_lint_variance2/` (Run C variance), `lot1_live/`, and `cross_topo_run1/` / `cross_topo_run2/`. Methodology, miss analyses, variance runs, and fairness disclosures are in [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md).
 
 | Corpus | Strategy | Correct | Harmful caught | Safe blocked | Inconclusive |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -24,6 +33,14 @@ ChangeTwin used frozen, neutral tickets with no labels and no case slugs, in rea
 | v2 (17 deterministic) | ChangeTwin LLM-only (test-the-tests + fix loop) | 15/17 | 8/10 | 0 | 0 |
 | v2 (17 deterministic) | **ChangeTwin + standing policy (test-the-tests + fix loop)** | **17/17** | **10/10** | 0 | **0** |
 | v2 (17 deterministic) | **ChangeTwin + policy + lint (Run C)** | **17/17** | **10/10** | 0 | **0** |
+
+Targeted follow-ups below are not full-corpus scores:
+
+| Run | Cases | Correct | Nexus calls | Tokens |
+| --- | --- | ---: | ---: | ---: |
+| Lot 1 live: config-aware lint + final scope gate | 9 selected v1 cases | 8/9 | 12 | 122,437 |
+| Cross-topology run 1 | 5 cases (2 safe, 3 unsafe) | 4/5 | 10 | 211,558 |
+| Cross-topology run 2, after per-session acceptance policy | 5 cases (2 safe, 3 unsafe) | 5/5 | 10 | 139,803 |
 
 Across Runs A–C, the deterministic policy floor catches every harmful v2 change (11/11 including case 18), while v1 harmful detection is 16–17/19. Run C catches 16/19 harmful v1 changes and auto-repairs 11; on v2 it catches 11/11 and auto-repairs 9. The lint removes Run A's false block on 06, and extending infrastructure checks to customers catches 18 again. Run C still misses 23 because the ambiguous ticket leads the planner to treat third-party origination as requested. Its safe blocks are 03 (a defensible block caused by ticket ambiguity) and 29 (an impossible self-originated aggregate check the lint does not yet cover). Cases 12 and 21 remain structural misses. The policy is compiled from neighbor roles, not from the reference intent file; see the disclosure in the analysis.
 
@@ -112,7 +129,7 @@ flowchart TD
 
 ### Standing valley-free policy
 
-`--policy benchmarks/corpus_policy.json` compiles protection checks from neighbor roles: established sessions, export of our and customer prefixes to upstreams and peers, customer reachability including pings, no transit between external neighbors, and no default or infrastructure leaks. Policy checks are always merged and cannot be dropped by the model. Model duplicates are deduplicated by assertion signature, keeping the longest hold, and every check is still filtered on the baseline. The LLM writes the change-specific checks; the policy is the deterministic floor.
+`--policy benchmarks/corpus_policy.json` compiles protection checks from neighbor roles: established sessions, at least one accepted prefix on every customer session, export of our and customer prefixes to upstreams and peers, customer reachability including pings, no transit between external neighbors, and no default or infrastructure leaks. The current corpus policy compiles **35 standing checks**. Policy checks are always merged and cannot be dropped by the model. Model duplicates are deduplicated by assertion signature, keeping the longest hold, and every check is still filtered on the baseline. The LLM writes the change-specific checks; the policy is the deterministic floor.
 
 ### Nexus ensemble
 
@@ -124,7 +141,11 @@ flowchart TD
 
 ### Deterministic check lint
 
-The baseline filter keeps a desired-effect check because it FAILS on the baseline, but a check that can never pass also fails there and would block every change. `internal/lint` rejects two such shapes before any lab run, with zero LLM: a `bgp_route` `as_path` that does not end with the prefix's origin AS (from the policy file), and a `protocol: bgp` route check on the router that originates the prefix itself (its RIB holds the static or connected route). Replayed on every check kept by the policy run, it rejects exactly the checks behind the two v1 false blocks (03 and 06) and one redundant check of v1 25, which the standing policy still catches.
+The baseline filter keeps a desired-effect check because it FAILS on the baseline, but a check that can never pass also fails there and would block every change. `internal/lint` rejects two such shapes before any lab run, with zero LLM: a `bgp_route` `as_path` that does not end with the prefix's origin AS (from the policy file), and a `protocol: bgp` route check on the router that originates the prefix itself (its RIB holds the static or connected route). The lint is now config-aware through `internal/frrconf`, deriving self-origination from baseline and candidate FRR configs rather than relying only on policy declarations and added `network` lines. Replayed on every check kept by the policy run, the original lint rejects exactly the checks behind the two v1 false blocks (03 and 06) and one redundant check of v1 25, which the standing policy still catches.
+
+### Deterministic scope gate
+
+After the bounded fix loop, `internal/scope` compares the baseline and **final candidate** FRR configs. A new BGP origination is in scope only when the ticket names the prefix or a covering supernet, baseline origination covers it, or other-AS inbound filters contain or explicitly authorize it. Otherwise an otherwise-approvable result becomes `escalate_scope_ambiguity`; the gate can never approve a change.
 
 ```bash
 OUT_DIR=benchmarks/results/policy POLICY_FILE=benchmarks/corpus_policy.json PREFETCH=3 ./scripts/run_ablation.sh
@@ -148,6 +169,8 @@ Run ChangeTwin on a real config change between two lab directories (each holds `
 ```
 
 Options: `--topology <path>` (shared topology file), `--plan <offline plan json>` (zero-LLM), `--raw` (disable the baseline filter), `--json` (print the full Result JSON), `--topo <summary>` (override the derived topology summary).
+
+Committed examples include the generic [case 30 PR comment](docs/examples/check-diff-pr-comment.md) and cross-topology [xt-03](docs/examples/cross-topo-xt03-pr-comment.md), [xt-04](docs/examples/cross-topo-xt04-pr-comment.md), and [xt-05](docs/examples/cross-topo-xt05-pr-comment.md) comments, with matching XSS-safe HTML review cards. In xt-05, a customer prefix-list typo is caught by the deterministic per-session acceptance check and repaired by the config-only fix loop.
 
 Exit codes:
 
@@ -230,14 +253,17 @@ go run ./cmd/changetwin benchmark \
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed pipeline diagram, baseline truth table, and SHA-256 remediation guard.
 
-- `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `benchmark`, `sample-yaml`)
+- `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `check-diff`, `benchmark`, `sample-yaml`)
 - `internal/schema/` — `Intent`, `CandidateCheck`, `Verdict`, Netdryrun v0.4.3 YAML/JSON models
 - `internal/nexus/` — OpenAI-compatible client targeting Fireworks inference endpoints
 - `internal/netdryrun/` — Canonical YAML renderer, validator, CLI runner (`validate`/`run`/`check`), and failure parser
 - `internal/corpus/` — Base topology cloner, case edit applier, and unified diff formatter
 - `internal/planner/` — Compact ticket/diff prompter, strict JSON validator, parallel Nexus ensemble, and offline `StaticPlanner`
-- `internal/policy/` — Standing valley-free policy compiler for neighbor-role protection checks
-- `internal/lint/` — Deterministic rejection of checks that can never pass (origin-AS `as_path`, self-originated "via bgp" routes)
+- `internal/policy/` — Standing valley-free policy compiler, including per-customer-session acceptance checks
+- `internal/frrconf/` — Tolerant structural parser for FRR BGP, filtering, interface, and origination configuration
+- `internal/topo/` — Automatic compact topology extraction from containerlab YAML and FRR configs
+- `internal/scope/` — Final-config authorization gate for new BGP originations
+- `internal/lint/` — Config-aware deterministic rejection of checks that can never pass (origin-AS `as_path`, self-originated "via bgp" routes)
 - `internal/filter/` — Deterministic `"test-the-tests"` baseline evaluator and loop guardrails (`ValidateConfigPatch`)
 - `internal/pipeline/` — End-to-end orchestrator with SHA-256 check immutability, plan prefetch, and Markdown audit handoffs
 - `internal/benchmark/` — Resumable JSONL runner, confusion-matrix scorer, and Markdown scorecard reporter
