@@ -78,9 +78,9 @@ The bullets below describe the LLM-only run (Dec 17), which is the pure "checks 
 
 ### PR-gate demo: `check-diff` on xt-05
 
-![ChangeTwin check-diff PR gate on xt-05: typo caught and auto-remediated](docs/demo-checkdiff.svg)
+![ChangeTwin check-diff PR gate on xt-05: typo caught, two bounded remediation attempts fail, change blocked](docs/demo-checkdiff.svg)
 
-*Real terminal recording of `scripts/record_checkdiff_demo.sh` ([asciicast](docs/demo-checkdiff.cast)): a temporary git repo is built from `examples/cross-topo-ospf-bgp` with baseline and xt-05 commits, then `changetwin check-diff --git-ref HEAD~1..HEAD` plans checks, catches the prefix-list typo, repairs the config, and prints the PR comment head.*
+*Real terminal recording of `scripts/record_checkdiff_demo.sh` ([asciicast](docs/demo-checkdiff.cast)): a temporary git repo is built from `examples/cross-topo-ospf-bgp` with baseline and xt-05 commits, then `changetwin check-diff --git-ref HEAD~1..HEAD` plans 56 checks (55 kept by test-the-tests), catches the prefix-list typo on the first candidate run (exit 1), tries two config-only remediation attempts, and — because the validated checks still fail — blocks the change with `escalate_human_review` (exit 1). LLM planning varies run to run: in the committed [cross-topology run 2 record](docs/examples/cross-topo-xt05-pr-comment.md) the same case was auto-remediated to `fixed_ready_for_human_approval`; in this recorded pass it stayed blocked after the bounded two attempts, which is exactly the safe default.*
 
 The ticket asks to switch peer1's inbound route-map on pe2. The diff actually installs a permit-all policy. ChangeTwin proves its guard on the baseline, catches the leak, and repairs the config without touching the validated checks:
 
