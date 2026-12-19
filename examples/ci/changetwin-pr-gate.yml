@@ -72,11 +72,16 @@ jobs:
         id: gate
         env:
           FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
+          if [ -z "${BASE_REF:-}" ]; then
+            echo "BASE_REF is empty; cannot compute the PR base revision." >&2
+            exit 1
+          fi
           args=(
             check-diff
-            --git-ref "origin/${{ github.base_ref }}...HEAD"
+            --git-ref "origin/${BASE_REF}...HEAD"
             --repo .
             --subdir "$LAB_SUBDIR"
             --ticket-file "$RUNNER_TEMP/pr-body.md"

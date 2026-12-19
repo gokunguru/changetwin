@@ -8,6 +8,12 @@
 
 Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–20, 2026 · Indie Track · Nexus Open-Weights).
 
+**Submission:** see [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) for the pre-send checklist and [scripts/video_walkthrough.sh](scripts/video_walkthrough.sh) for the reproducible 4-part video walkthrough.
+
+![ChangeTwin review card for cross-topology xt-05: auto-remediated, ready for review](docs/assets/review-remediated.svg)
+
+*Review card rendered offline from the saved Result JSON of the cross-topology xt-05 `check-diff` run: [SVG](docs/assets/review-remediated.svg) · [HTML](docs/examples/cross-topo-xt05-review.html) · [PR comment](docs/examples/cross-topo-xt05-pr-comment.md).*
+
 ---
 
 ## What's New
@@ -71,6 +77,12 @@ The bullets below describe the LLM-only run (Dec 17), which is the pure "checks 
 ![ChangeTwin demo: case 06 approved, case 30 caught and fixed](docs/demo.svg)
 
 *This is a real terminal recording of `./scripts/demo.sh` ([asciicast](docs/demo.cast)). The minutes spent deploying the containerlab labs are compressed.*
+
+### PR-gate demo: `check-diff` on xt-05
+
+![ChangeTwin check-diff PR gate on xt-05: typo caught, two bounded remediation attempts fail, change blocked](docs/demo-checkdiff.svg)
+
+*Real terminal recording of `scripts/record_checkdiff_demo.sh` ([asciicast](docs/demo-checkdiff.cast)): a temporary git repo is built from `examples/cross-topo-ospf-bgp` with baseline and xt-05 commits, then `changetwin check-diff --git-ref HEAD~1..HEAD` plans 56 checks (55 kept by test-the-tests), catches the prefix-list typo on the first candidate run (exit 1), tries two config-only remediation attempts, and — because the validated checks still fail — blocks the change with `escalate_human_review` (exit 1). LLM planning varies run to run: in the committed [cross-topology run 2 record](docs/examples/cross-topo-xt05-pr-comment.md) the same case was auto-remediated to `fixed_ready_for_human_approval`; in this recorded pass it stayed blocked after the bounded two attempts, which is exactly the safe default.*
 
 The ticket asks to switch peer1's inbound route-map on pe2. The diff actually installs a permit-all policy. ChangeTwin proves its guard on the baseline, catches the leak, and repairs the config without touching the validated checks:
 
@@ -276,7 +288,7 @@ go run ./cmd/changetwin benchmark \
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed pipeline diagram, baseline truth table, and SHA-256 remediation guard.
 
-- `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `check-diff`, `benchmark`, `sample-yaml`)
+- `cmd/changetwin/` — CLI entrypoint (`check-env`, `ping-nexus`, `run-case`, `check-diff`, `render`, `benchmark`, `sample-yaml`)
 - `internal/schema/` — `Intent`, `CandidateCheck`, `Verdict`, Netdryrun v0.4.3 YAML/JSON models
 - `internal/nexus/` — OpenAI-compatible client targeting Fireworks inference endpoints
 - `internal/netdryrun/` — Canonical YAML renderer, validator, CLI runner (`validate`/`run`/`check`), and failure parser
@@ -288,11 +300,13 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed pipeline dia
 - `internal/scope/` — Final-config authorization gate for new BGP originations
 - `internal/lint/` — Config-aware deterministic rejection of checks that can never pass (origin-AS `as_path`, self-originated "via bgp" routes)
 - `internal/filter/` — Deterministic `"test-the-tests"` baseline evaluator and loop guardrails (`ValidateConfigPatch`)
-- `internal/pipeline/` — End-to-end orchestrator with SHA-256 check immutability, plan prefetch, and Markdown audit handoffs
+- `internal/pipeline/` — End-to-end orchestrator with SHA-256 check immutability, plan prefetch, and self-contained HTML / Markdown review artifacts
+- `internal/cardsvg/` — Static SVG review-card renderer (zero LLM, zero lab)
 - `internal/benchmark/` — Resumable JSONL runner, confusion-matrix scorer, and Markdown scorecard reporter
 - `benchmarks/corpus_policy.json` — Standing neighbor-role policy for the benchmark topology
 - `scripts/export_corpus.py` — Strips ground-truth `expected`/`rationale` spoilers into neutral change tickets (`benchmarks/corpus_v1.json`)
 - `scripts/demo.sh` — Reproducible safe-approval and caught-plus-remediated demo with HTML review cards
+- `scripts/record_checkdiff_demo.sh` — Builds a temporary git repo from `examples/cross-topo-ospf-bgp` and runs the real xt-05 `check-diff` PR-gate demo
 - `scripts/run_ablation.sh` / `scripts/run_research.sh` — Locked, resumable primary and variance/model-comparison runs
 - `.github/workflows/ci.yml` — Continuous integration workflow
 
@@ -311,3 +325,11 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed pipeline dia
 ## License & Attribution
 
 ChangeTwin is released under the [MIT License](LICENSE). It is an independent tool built in Go and uses [Netdryrun](https://github.com/netdryrun/Netdryrun) (Apache-2.0) externally, as an unmodified CLI installed with `pipx install netdryrun`. No Netdryrun source code is copied into this repository. "Netdryrun" is used only to describe compatibility, in line with the project's [trademark policy](https://github.com/netdryrun/Netdryrun/blob/main/TRADEMARKS.md).
+
+---
+
+## Roadmap (Post-Buildathon)
+
+- **Source-of-Truth adapter (Nautobot / NetBox):** derive the standing policy and compact topology summary directly from the network source of truth instead of a hand-maintained policy file.
+- **MCP tool server:** expose `check-diff` as a callable gate so NetOps agents and copilots can validate proposed config changes before opening or merging a PR.
+- **Tamper-evident audit anchoring:** anchor the SHA-256 check lock and final verdicts in an append-only, tamper-evident audit log.

@@ -46,6 +46,10 @@ func main() {
 		if code := runCheckDiff(os.Args[2:]); code != 0 {
 			os.Exit(code)
 		}
+	case "render":
+		if code := runRender(os.Args[2:]); code != 0 {
+			os.Exit(code)
+		}
 	default:
 		printUsage()
 		os.Exit(2)
@@ -61,6 +65,7 @@ func printUsage() {
 	fmt.Println("  changetwin benchmark     Run ChangeTwin across a frozen corpus JSON and emit scorecard")
 	fmt.Println("  changetwin sample-yaml   Print a sample Netdryrun v0.4.3 YAML for pre-flight CLI verification")
 	fmt.Println("  changetwin check-diff    PR gate: validate config changes between two lab directories (exit 0 approved, 1 blocked, 2 inconclusive, 3 error)")
+	fmt.Println("  changetwin render        Offline: render HTML/PR-comment/SVG review artifacts from a saved Result JSON")
 }
 
 func runCheckEnv() {
