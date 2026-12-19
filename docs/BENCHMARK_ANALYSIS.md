@@ -308,7 +308,7 @@ Sources: [`benchmarks/results/run_d/corpus_v1_ttt.jsonl`](../benchmarks/results/
 
 | Corpus | Strategy | Correct | Harmful caught | Safe approved | Auto-remediated | Tokens |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| v1 (30) | LLM-only (`final/`) | 23/30 | 13/19 | 10/11 | 10 | 424,008 |
+| v1 (30) | LLM-only (`final/`) | 23/30 | 13/19 | 10/11 | 11 | 424,008 |
 | v1 (30) | Run A: policy | 26/30 | 17/19 | 9/11 | 11 | 477,480 |
 | v1 (30) | Run B: ensemble | 25/30 | 17/19 | 8/11 | 9 | 1,015,984 |
 | v1 (30) | Run C: policy + lint | 25/30 | 16/19 | 9/11 | 11 | 722,197 |
