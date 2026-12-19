@@ -321,24 +321,16 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed pipeline dia
 
 ---
 
-## Next Steps
+## Roadmap (Post-Buildathon)
 
-- Add a GitHub Action / PR mode that comments the review card on a pull request.
-- Accept a real `git diff` as input instead of corpus edits.
-- Support multi-vendor labs with other containerlab NOS images, as far as Netdryrun supports them.
-- Derive policy files from an existing source of truth such as NetBox or IRR.
-- Extend the deterministic check lint (`internal/lint`) beyond its first two rules as new impossible-check shapes show up.
+- **Multi-vendor labs:** support other containerlab NOS images, as far as Netdryrun supports them.
+- **Source-of-Truth adapter (Nautobot / NetBox / IRR):** derive the standing policy and compact topology summary directly from the network source of truth instead of a hand-maintained policy file.
+- **Deterministic check lint:** extend `internal/lint` beyond its first two rules as new impossible-check shapes show up.
+- **MCP tool server:** expose `check-diff` as a callable gate so NetOps agents and copilots can validate proposed config changes before opening or merging a PR.
+- **Tamper-evident audit anchoring:** anchor the SHA-256 check lock and final verdicts in an append-only, tamper-evident audit log.
 
 ---
 
 ## License & Attribution
 
 ChangeTwin is released under the [MIT License](LICENSE). It is an independent tool built in Go and uses [Netdryrun](https://github.com/netdryrun/Netdryrun) (Apache-2.0) externally, as an unmodified CLI installed with `pipx install netdryrun`. No Netdryrun source code is copied into this repository. "Netdryrun" is used only to describe compatibility, in line with the project's [trademark policy](https://github.com/netdryrun/Netdryrun/blob/main/TRADEMARKS.md).
-
----
-
-## Roadmap (Post-Buildathon)
-
-- **Source-of-Truth adapter (Nautobot / NetBox):** derive the standing policy and compact topology summary directly from the network source of truth instead of a hand-maintained policy file.
-- **MCP tool server:** expose `check-diff` as a callable gate so NetOps agents and copilots can validate proposed config changes before opening or merging a PR.
-- **Tamper-evident audit anchoring:** anchor the SHA-256 check lock and final verdicts in an append-only, tamper-evident audit log.
