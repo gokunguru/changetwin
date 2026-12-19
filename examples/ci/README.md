@@ -22,3 +22,7 @@ topology file.
 
 The PR body is passed through an environment variable into a ticket file and
 never interpolated directly into a shell line, avoiding script injection.
+
+The base branch is passed to the gate step through the `BASE_REF` environment
+variable and used as `origin/${BASE_REF}...HEAD`; no `${{ }}` expression is
+interpolated inside the shell script.

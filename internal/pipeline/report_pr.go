@@ -24,6 +24,9 @@ func FormatPRComment(res Result) string {
 	}
 	b.WriteString("\n")
 
+	if ticket := oneLine(res.Ticket); ticket != "" {
+		fmt.Fprintf(&b, "**Ticket:** %s\n", ticket)
+	}
 	if summary := oneLine(res.Intent.Summary); summary != "" {
 		fmt.Fprintf(&b, "**Intent:** %s\n", summary)
 	}

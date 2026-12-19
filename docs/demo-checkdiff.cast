@@ -1,0 +1,2 @@
+{"version": 2, "width": 80, "height": 24, "timestamp": 1797658564, "idle_time_limit": 2.0, "env": {"SHELL": "/bin/bash", "TERM": "tmux-256color"}}
+[1.139889, "o", "$ ./bin/changetwin check-diff --git-ref HEAD~1..HEAD --repo <tmp-repo> \\\r\n    --ticket \"Change the customer inbound prefix-list on edge1 to permit 100.64.12.0/23 le 24. Target router(s): edge1.\" \\\r\n    --policy examples/cross-topo-ospf-bgp/policy.json --pr-comment /tmp/x.md --html /tmp/x.html\r\n"]

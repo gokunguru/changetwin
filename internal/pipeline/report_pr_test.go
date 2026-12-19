@@ -192,3 +192,137 @@ func TestFormatReportHTML_DiffSectionsAndXSS(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatReportHTML_VerdictBanners(t *testing.T) {
+	cases := []struct {
+		outcome Outcome
+		title   string
+		class   string
+	}{
+		{OutcomeReadyForApproval, "READY FOR HUMAN APPROVAL", "ready"},
+		{OutcomeFixedReadyForApproval, "AUTO-REMEDIATED — READY FOR REVIEW", "fixed"},
+		{OutcomeEscalateHumanReview, "UNSAFE — BLOCKED", "blocked"},
+		{OutcomeEscalateScopeAmbiguity, "SCOPE AMBIGUITY — ESCALATED", "scope"},
+		{OutcomeInconclusive, "INCONCLUSIVE", "inconclusive"},
+		{OutcomeEscalateNoValidChecks, "INCONCLUSIVE", "inconclusive"},
+		{Outcome("something_else"), "INCONCLUSIVE", "inconclusive"},
+	}
+	for _, tc := range cases {
+		got, err := FormatReportHTML(Result{CaseID: "case", Ticket: "ticket text", Outcome: tc.outcome})
+		if err != nil {
+			t.Fatalf("FormatReportHTML(%s): %v", tc.outcome, err)
+		}
+		if !strings.Contains(got, `<div class="verdict-banner `+tc.class+`"><div class="verdict-title">`+tc.title+`</div>`) {
+			t.Errorf("outcome %s: missing banner %q class %q", tc.outcome, tc.title, tc.class)
+		}
+	}
+}
+
+func TestFormatReportHTML_ReviewCardFeatures(t *testing.T) {
+	res := Result{
+		CaseID:          "check-diff",
+		Ticket:          "Change prefix-list on edge1",
+		ChangeDiff:      "--- a/configs/edge1.conf\n+++ b/configs/edge1.conf\n@@\n-old line\n+new line\n context\n",
+		Outcome:         OutcomeFixedReadyForApproval,
+		Safe:            true,
+		ValidatedSHA256: "abcdef0123456789abcdef0123456789",
+		Intent: schema.Intent{
+			Summary:     "Replace prefix-list",
+			Ambiguities: []string{"Confirm the removed /23"},
+		},
+		BaselineAudits: []BaselineAudit{
+			{Check: planner.PlannedCheck{ID: "keep-me", Kind: schema.KindProtection}, Verdict: schema.VerdictPass, Decision: filter.Decision{Keep: true, Reason: "holds"}},
+			{Check: planner.PlannedCheck{ID: "reject-me", Kind: schema.KindDesiredEffect}, Verdict: schema.VerdictPass, Decision: filter.Decision{Keep: false, Reason: "already passes"}},
+		},
+		InitialCandidateResult: netdryrun.RunResult{ExitCode: 1, Passed: 4, Failed: 1, Failures: []netdryrun.CheckOutcome{{Status: "FAIL", Check: "accepts prefixes", Reason: "0 accepted"}}},
+		CandidateResult:        netdryrun.RunResult{ExitCode: 0, Passed: 5, Failed: 0},
+		FixAttempts: []FixAttempt{{
+			Attempt: 1, Summary: "Restore entry",
+			Edits:  []corpus.Edit{{Node: "edge1", Replace: "old line", With: "new line"}},
+			Result: netdryrun.RunResult{ExitCode: 0, Passed: 5},
+		}},
+		NexusCalls: []schema.NexusUsage{{ResolvedModel: "m1", PromptTokens: 10, CompletionTokens: 20, TotalTokens: 30}},
+	}
+	got, err := FormatReportHTML(res)
+	if err != nil {
+		t.Fatalf("FormatReportHTML: %v", err)
+	}
+	for _, want := range []string{
+		"AUTO-REMEDIATED — READY FOR REVIEW",
+		"Change prefix-list on edge1 · Replace prefix-list",
+		"SHA-256 LOCK",
+		"checks immutable during remediation",
+		"abcdef0123456789abcdef0123456789",
+		`class="diff-line del"`,
+		`class="diff-line add"`,
+		`class="diff-line hunk"`,
+		`class="diff-line meta"`,
+		"Test the Tests — baseline audit",
+		"KEPT 1",
+		"REJECTED 1",
+		"<details>",
+		"Full baseline audit (2 checks)",
+		"rejected-row",
+		"class=\"fail-item\"",
+		"accepts prefixes",
+		"Confirm the removed /23",
+		"30 tokens",
+		"4 / 1",
+		"passed / failed · exit 1",
+		"Proposed configuration diff (before → after)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("HTML missing %q", want)
+		}
+	}
+}
+
+func TestFormatReportHTML_AndPRComment_EscapeTicketPayload(t *testing.T) {
+	payload := `Change <script>alert('x')</script> and <img src=x onerror="alert(1)"> policy`
+	res := Result{
+		CaseID:  "check-diff",
+		Ticket:  payload,
+		Outcome: OutcomeEscalateHumanReview,
+		Intent: schema.Intent{
+			Summary:     payload,
+			Ambiguities: []string{payload},
+		},
+		CandidateResult: netdryrun.RunResult{Failures: []netdryrun.CheckOutcome{{Status: "FAIL", Check: payload, Reason: payload}}},
+	}
+	html, err := FormatReportHTML(res)
+	if err != nil {
+		t.Fatalf("FormatReportHTML: %v", err)
+	}
+	for _, forbidden := range []string{"<script", "<img", `onerror="alert`} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("HTML contains unescaped %q", forbidden)
+		}
+	}
+	for _, want := range []string{"&lt;script&gt;", "&lt;img src=x onerror=&#34;alert(1)&#34;&gt;"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("HTML missing escaped payload %q", want)
+		}
+	}
+	// Self-contained: no scripts, external stylesheets, fonts, images, or URLs.
+	for _, forbidden := range []string{"<script", "<link", "<img", "http://", "https://", "url(", "@import"} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("HTML is not self-contained: contains %q", forbidden)
+		}
+	}
+
+	pr := FormatPRComment(res)
+	for _, forbidden := range []string{"<script>", "</script>", `<img src=x onerror="alert(1)">`} {
+		if strings.Contains(pr, forbidden) {
+			t.Errorf("PR comment contains active HTML tag %q:\n%s", forbidden, pr)
+		}
+	}
+	for _, want := range []string{`\<script\>alert('x')\</script\>`, `\<img src=x onerror="alert(1)"\>`} {
+		if !strings.Contains(pr, want) {
+			t.Errorf("PR comment missing neutralised payload %q:\n%s", want, pr)
+		}
+	}
+	// Every '<' from the payload must be backslash-escaped so no tag can open.
+	if strings.Contains(strings.ReplaceAll(pr, `\<`, ""), "<") {
+		t.Errorf("PR comment has an unescaped '<' from the payload:\n%s", pr)
+	}
+}

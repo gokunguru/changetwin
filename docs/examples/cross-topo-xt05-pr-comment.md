@@ -1,6 +1,7 @@
 ### 🛠️ ChangeTwin PR gate — `fixed_ready_for_human_approval`
 
 **Verdict:** fixed_ready_for_human_approval · safe: `true` · validated checks SHA-256: `cb80d9e89ed3c7400ba1825bc55bd2955718f3cc88c371eb91994d19837ef4b5`
+**Ticket:** Change the customer inbound prefix-list on edge1 to permit 100.64.12.0/23 le 24. Target router(s): edge1.
 **Intent:** Replace edge1's customer inbound prefix-list CUSTOMER-IN from 100.64.10.0/23 le 24 to 100.64.12.0/23 le 24, authorizing cust1 to advertise 100.64.12.0/24 and 100.64.13.0/24 to edge1.
 **Ambiguities flagged for humans:**
 - The diff replaces 100.64.10.0/23 with 100.64.12.0/23, removing authorization for the customer's existing 100.64.10.0/24 (and 100.64.11.0/24) at edge1. Confirm whether 100.64.10.0/23 should be retained (e.g., as a second seq) or whether the customer is migrating to 100.64.12.0/23. Note edge2 still permits 100.64.10.0/23, so 100.64.10.0/24 remains reachable at edge1 via iBGP from edge2.
