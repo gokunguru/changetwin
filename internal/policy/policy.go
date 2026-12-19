@@ -112,6 +112,7 @@ func (t Topology) Origins() []lint.Origin {
 
 // Compile turns the topology into standing protection checks:
 //   - every BGP session is established;
+//   - every border router accepts at least one prefix from each customer session;
 //   - customer routes and our aggregates reach every upstream and peer;
 //   - customers receive every upstream and peer route, plus the default if one is learned;
 //   - customers reach every upstream and peer host (data plane);
@@ -125,7 +126,12 @@ func Compile(t Topology) []planner.PlannedCheck {
 		hold = 20
 	}
 	var out []planner.PlannedCheck
+	seen := map[string]bool{}
 	add := func(id, desc string, c schema.CheckSpec) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
 		c.Name = "policy: " + desc
 		out = append(out, planner.PlannedCheck{
 			ID:          "policy-" + id,
@@ -159,8 +165,26 @@ func Compile(t Topology) []planner.PlannedCheck {
 		add(fmt.Sprintf("session-%s-%s", n.Router, n.Name), fmt.Sprintf("%s session to %s (%s) established", n.Router, n.Name, n.Role),
 			schema.CheckSpec{Type: "bgp_session", Node: n.Router, Neighbor: n.Address})
 	}
+	for _, n := range t.Neighbors {
+		if n.Role != RoleCustomer || len(n.Prefixes) == 0 {
+			continue
+		}
+		min := 1
+		add(fmt.Sprintf("accept-%s-%s", n.Router, n.Name), fmt.Sprintf("%s accepts prefixes from %s (customer)", n.Router, n.Name),
+			schema.CheckSpec{Type: "bgp_prefixes", Node: n.Router, Neighbor: n.Address, AFI: "ipv4-unicast", Min: &min})
+	}
 
 	ours := append(append([]string{}, customerPrefixes...), t.Aggregates...)
+	seenPrefixes := map[string]bool{}
+	unique := ours[:0]
+	for _, p := range ours {
+		if seenPrefixes[p] {
+			continue
+		}
+		seenPrefixes[p] = true
+		unique = append(unique, p)
+	}
+	ours = unique
 	for _, x := range external {
 		for _, p := range ours {
 			add(fmt.Sprintf("export-%s-%s", x.Name, slug(p)), fmt.Sprintf("%s receives our %s", x.Name, p),
