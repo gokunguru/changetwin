@@ -303,18 +303,27 @@ part3() {
     benchmarks/results/policy/corpus_v1_ttt_scorecard.md
     benchmarks/results/ensemble/corpus_v1_ttt_scorecard.md
     benchmarks/results/policy_lint/corpus_v1_ttt_scorecard.md
+    benchmarks/results/run_d/corpus_v1_ttt_scorecard.md
     benchmarks/results/final/corpus_v2_ttt_scorecard.md
     benchmarks/results/policy/corpus_v2_ttt_scorecard.md
     benchmarks/results/ensemble/corpus_v2_ttt_scorecard.md
     benchmarks/results/policy_lint/corpus_v2_ttt_scorecard.md
+    benchmarks/results/run_d/corpus_v2_ttt_scorecard.md
   )
   for f in "${scorecards[@]}"; do
     echo
-    echo "-- $(basename "$(dirname "$f")") / $(basename "$f") --"
+    if [[ "$f" == benchmarks/results/run_d/* ]]; then
+      echo "-- Run D / final decision logic / $(basename "$f") --"
+    else
+      echo "-- $(basename "$(dirname "$f")") / $(basename "$f") --"
+    fi
     run head -n 11 "$f"
     pause "$(basename "$f")"
   done
 
+  echo
+  echo "-- Run D (final decision logic): per-case lines behind the honest-miss discussion --"
+  run grep -nE '`(03|12|21|23)-' benchmarks/results/run_d/corpus_v1_ttt_scorecard.md
   echo
   echo "-- Run C (policy + lint): per-case lines behind the honest-miss discussion --"
   run grep -nE '`(03|06|12|21|23|29)-' benchmarks/results/policy_lint/corpus_v1_ttt_scorecard.md
