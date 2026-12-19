@@ -170,6 +170,29 @@ Run ChangeTwin on a real config change between two lab directories (each holds `
 
 Options: `--topology <path>` (shared topology file), `--plan <offline plan json>` (zero-LLM), `--raw` (disable the baseline filter), `--json` (print the full Result JSON), `--topo <summary>` (override the derived topology summary).
 
+### Git-native mode (CI / PR gate)
+
+Instead of two directories, ChangeTwin can extract both lab snapshots directly from a git repository (using the `git` CLI, no extra dependencies):
+
+```bash
+./bin/changetwin check-diff \
+  --git-ref origin/main...HEAD \            # or BASE..HEAD
+  --repo . --subdir labs/site-a \           # lab dir with topology.clab.yml + configs/
+  --ticket-file "$RUNNER_TEMP/pr-body.md" \
+  --pr-comment pr-gate.md --html review-card.html --json > result.json
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--git-ref BASE..HEAD` | Diff `BASE` against `HEAD` (two-dot range). `BASE...HEAD` is also accepted and uses `merge-base(BASE, HEAD)` as the base, matching PR semantics. |
+| `--staged` | Base is `HEAD`; head is the current git index (staged changes). |
+| `--repo DIR` | Repository directory (default `.`). |
+| `--subdir PATH` | Folder inside the repository holding `topology.clab.yml` and `configs/*.conf` (default: repository root). |
+
+`--git-ref` and `--staged` are mutually exclusive with each other and with `--before`/`--after` (clear error, exit `3`). Snapshots are extracted into a fresh temporary directory that is always removed afterwards. Revisions are validated with `git rev-parse --verify` and rejected if they start with `-`; tar entries are checked against path traversal and symlinks are skipped. If base and head have no config change, ChangeTwin prints a message and exits `0` without calling the planner. All other flags (`--topology`, `--html`, `--pr-comment`, `--json`, `--policy`, `--max-fix`, `--raw`, `--plan`) work unchanged.
+
+See the ready-to-copy GitHub Actions template in [`examples/ci/changetwin-pr-gate.yml`](examples/ci/changetwin-pr-gate.yml) and its [README](examples/ci/README.md). It runs on `pull_request` for config/topology changes, passes the PR body via a file, uploads `review-card.html` + `result.json`, posts/updates a single PR comment, and fails on exit `1`/`3`.
+
 Committed examples include the generic [case 30 PR comment](docs/examples/check-diff-pr-comment.md) and cross-topology [xt-03](docs/examples/cross-topo-xt03-pr-comment.md), [xt-04](docs/examples/cross-topo-xt04-pr-comment.md), and [xt-05](docs/examples/cross-topo-xt05-pr-comment.md) comments, with matching XSS-safe HTML review cards. In xt-05, a customer prefix-list typo is caught by the deterministic per-session acceptance check and repaired by the config-only fix loop.
 
 Exit codes:

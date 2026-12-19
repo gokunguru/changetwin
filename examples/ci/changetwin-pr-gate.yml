@@ -1,0 +1,135 @@
+# Example GitHub Actions workflow: ChangeTwin PR gate.
+#
+# Copy this file to .github/workflows/changetwin-pr-gate.yml in YOUR repository
+# (it lives under examples/ here so it does not run against this project).
+#
+# The gate extracts the lab snapshot at origin/<base_ref> and HEAD from git,
+# synthesizes checks from the PR description (the ticket) and the config diff,
+# runs Netdryrun against the pre-change baseline and the candidate lab, and
+# posts/updates a single PR comment with the verdict.
+#
+# Requirements:
+#   - containerlab needs a self-hosted runner with Docker privileges
+#     (runs-on: self-hosted below; ubuntu-latest cannot deploy FRR containers).
+#   - FIREWORKS_API_KEY must be provided from repository secrets.
+#   - Set LAB_SUBDIR (and optionally LAB_POLICY) to your lab directory.
+#
+# Safety: the PR body is passed to the script through an environment variable
+# and written to a file; it is never interpolated into a shell command line.
+
+name: ChangeTwin PR Gate
+
+on:
+  pull_request:
+    paths:
+      - '**/configs/*.conf'
+      - '**/topology.clab.yml'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  changetwin-gate:
+    # Self-hosted runner with Docker privileges is required for containerlab.
+    runs-on: self-hosted
+    env:
+      LAB_SUBDIR: examples/cross-topo-ospf-bgp
+      LAB_POLICY: examples/cross-topo-ospf-bgp/policy.json
+    steps:
+      - name: Checkout (full history for merge-base)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install Netdryrun (v0.4.3) and containerlab
+        run: |
+          python3 -m pip install --user pipx
+          python3 -m pipx ensurepath
+          export PATH="$HOME/.local/bin:$PATH"
+          pipx install netdryrun==0.4.3
+          netdryrun --version
+          bash -c "$(curl -sL https://get.containerlab.dev)"
+          containerlab version
+
+      - name: Build ChangeTwin
+        run: |
+          mkdir -p bin
+          go build -o bin/changetwin ./cmd/changetwin
+
+      - name: Write PR body to a ticket file
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+
+      - name: Run ChangeTwin check-diff
+        id: gate
+        env:
+          FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          args=(
+            check-diff
+            --git-ref "origin/${{ github.base_ref }}...HEAD"
+            --repo .
+            --subdir "$LAB_SUBDIR"
+            --ticket-file "$RUNNER_TEMP/pr-body.md"
+            --pr-comment pr-gate.md
+            --html review-card.html
+            --json
+          )
+          if [ -n "$LAB_POLICY" ] && [ -f "$LAB_POLICY" ]; then
+            args+=(--policy "$LAB_POLICY")
+          fi
+          set +e
+          ./bin/changetwin "${args[@]}" > result.json 2> gate-stderr.log
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ -s gate-stderr.log ]; then
+            cat gate-stderr.log >&2
+          fi
+
+      - name: Upload review artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: changetwin-review
+          path: |
+            review-card.html
+            result.json
+            pr-gate.md
+          if-no-files-found: warn
+
+      - name: Post or update PR comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ ! -f pr-gate.md ]; then
+            echo "No pr-gate.md produced; skipping PR comment."
+            exit 0
+          fi
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body-file pr-gate.md --edit-last \
+            || gh pr comment "$PR_NUMBER" --repo "$REPO" --body-file pr-gate.md
+
+      - name: Fail on blocked or error verdict
+        if: always()
+        env:
+          CODE: ${{ steps.gate.outputs.exit_code }}
+        run: |
+          case "$CODE" in
+            0) echo "ChangeTwin approved (human sign-off still required)." ;;
+            1) echo "ChangeTwin blocked the change (exit 1)."; exit 1 ;;
+            2) echo "ChangeTwin returned inconclusive (exit 2)."; exit 1 ;;
+            3) echo "ChangeTwin failed with a usage/runtime error (exit 3)."; exit 1 ;;
+            *) echo "ChangeTwin gate did not run (exit code '$CODE')."; exit 1 ;;
+          esac

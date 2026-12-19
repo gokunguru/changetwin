@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gokunguru/changetwin/internal/corpus"
+	"github.com/gokunguru/changetwin/internal/gitsnap"
 	"github.com/gokunguru/changetwin/internal/netdryrun"
 	"github.com/gokunguru/changetwin/internal/pipeline"
 	"github.com/gokunguru/changetwin/internal/topo"
@@ -44,6 +45,10 @@ func runCheckDiff(args []string) int {
 	jsonOut := fs.Bool("json", false, "Print the full Result JSON to stdout")
 	workDir := fs.String("work", "", "Scratch directory for baseline/candidate labs (default: fresh temporary directory)")
 	topoOverride := fs.String("topo", "", "Optional compact topology summary override (default: derived from topology + configs)")
+	gitRef := fs.String("git-ref", "", "Git revision range BASE..HEAD (or BASE...HEAD) to diff instead of --before/--after")
+	staged := fs.Bool("staged", false, "Diff HEAD against the git index instead of --before/--after")
+	repoDir := fs.String("repo", ".", "Git repository directory used with --git-ref/--staged")
+	subdir := fs.String("subdir", "", "Lab directory inside the repository (contains topology.clab.yml + configs/)")
 
 	if err := fs.Parse(args); err != nil {
 		return checkDiffExitError
@@ -58,8 +63,15 @@ func runCheckDiff(args []string) int {
 		return checkDiffExitError
 	}
 
-	if strings.TrimSpace(*beforeDir) == "" || strings.TrimSpace(*afterDir) == "" {
-		return fail("--before and --after are required")
+	gitMode := strings.TrimSpace(*gitRef) != "" || *staged
+	if strings.TrimSpace(*gitRef) != "" && *staged {
+		return fail("--git-ref and --staged are mutually exclusive")
+	}
+	if gitMode && (strings.TrimSpace(*beforeDir) != "" || strings.TrimSpace(*afterDir) != "") {
+		return fail("--git-ref/--staged are mutually exclusive with --before/--after")
+	}
+	if !gitMode && (strings.TrimSpace(*beforeDir) == "" || strings.TrimSpace(*afterDir) == "") {
+		return fail("--before and --after are required (or use --git-ref/--staged)")
 	}
 	if *maxFix < 0 || *maxFix > 2 {
 		return fail("--max-fix must be between 0 and 2 (got %d)", *maxFix)
@@ -81,6 +93,20 @@ func runCheckDiff(args []string) int {
 	if strings.TrimSpace(ticketText) == "" {
 		return fail("change ticket is empty")
 	}
+	if gitMode {
+		snap, err := gitsnap.Prepare(gitsnap.Options{
+			Repo:   *repoDir,
+			Subdir: *subdir,
+			GitRef: *gitRef,
+			Staged: *staged,
+		})
+		if err != nil {
+			return fail("git snapshot: %v", err)
+		}
+		defer snap.Close()
+		*beforeDir = snap.BaseDir
+		*afterDir = snap.HeadDir
+	}
 	if strings.TrimSpace(*workDir) == "" {
 		freshWork, err := os.MkdirTemp("", "changetwin-check-diff-")
 		if err != nil {
@@ -96,6 +122,10 @@ func runCheckDiff(args []string) int {
 	edits, err := corpus.EditsFromDirs(*beforeDir, *afterDir)
 	if err != nil {
 		return fail("derive config diff: %v", err)
+	}
+	if gitMode && len(edits) == 0 {
+		fmt.Println("No config change between base and head; nothing to check.")
+		return checkDiffExitApproved
 	}
 
 	// Stage the pre-change lab as the pipeline base. If --topology is given and the
