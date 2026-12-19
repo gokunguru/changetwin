@@ -8,6 +8,8 @@
 
 Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–20, 2026 · Indie Track · Nexus Open-Weights).
 
+**Submission:** see [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) for the pre-send checklist and [scripts/video_walkthrough.sh](scripts/video_walkthrough.sh) for the reproducible 4-part video walkthrough.
+
 ![ChangeTwin review card for cross-topology xt-05: auto-remediated, ready for review](docs/assets/review-remediated.svg)
 
 *Review card rendered offline from the saved Result JSON of the cross-topology xt-05 `check-diff` run: [SVG](docs/assets/review-remediated.svg) · [HTML](docs/examples/cross-topo-xt05-review.html) · [PR comment](docs/examples/cross-topo-xt05-pr-comment.md).*
