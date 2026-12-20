@@ -8,7 +8,7 @@
 
 Built from scratch in Go for the **Fireworks Ultra-fast Buildathon** (Dec 14–20, 2026 · Indie Track · Nexus Open-Weights).
 
-**Submission:** see [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) for the pre-send checklist and [scripts/video_walkthrough.sh](scripts/video_walkthrough.sh) for the reproducible 4-part video walkthrough.
+**Demo video:** [Watch the walkthrough on YouTube](https://youtu.be/dWXuWzoTjCc) · **Submission:** [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) · **Script:** [scripts/video_walkthrough.sh](scripts/video_walkthrough.sh)
 
 ![ChangeTwin review card for cross-topology xt-05: auto-remediated, ready for review](docs/assets/review-remediated.svg)
 
@@ -85,7 +85,7 @@ The bullets below describe the LLM-only run (Dec 17), which is the pure "checks 
 
 ![ChangeTwin demo: case 06 approved, case 30 caught and fixed](docs/demo.svg)
 
-*This is a real terminal recording of `./scripts/demo.sh` ([asciicast](docs/demo.cast)). The minutes spent deploying the containerlab labs are compressed.*
+*Watch the [YouTube video walkthrough](https://youtu.be/dWXuWzoTjCc) or inspect this real terminal recording of `./scripts/demo.sh` ([asciicast](docs/demo.cast)). The minutes spent deploying the containerlab labs are compressed.*
 
 ### PR-gate demo: `check-diff` on xt-05
 
